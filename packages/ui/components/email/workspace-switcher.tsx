@@ -75,7 +75,7 @@ export function WorkspaceSwitcher() {
           <motion.button
             type="button"
             whileTap={{ scale: 0.985 }}
-            className="group flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-sidebar-foreground/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-sidebar-foreground/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={t("workspace.switcher.open")}
           >
             <HeraldLogo size={32} aria-hidden />

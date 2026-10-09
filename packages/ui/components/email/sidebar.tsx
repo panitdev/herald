@@ -90,7 +90,7 @@ export function EmailSidebar({
         <WorkspaceSwitcher />
       </div>
 
-      <div className="px-3 pb-3">
+      <div className="px-2 pb-1">
         <ButtonGroup className="w-full">
           <Button
             onClick={onCompose}
@@ -108,10 +108,10 @@ export function EmailSidebar({
 
       <SidebarNav
         ariaLabel={t("sidebar.navAriaLabel")}
-        className="flex-1 overflow-y-auto rounded-none border-none bg-transparent scrollbar-thin"
-        // The nav's padding sits on the inner sliding panel, which `className`
-        // cannot reach; `panelClassName` is the override that replaces it.
-        panelClassName="px-2 py-1"
+        className="min-h-0 flex-1 bg-transparent"
+        // The panel scrolls and carries the nav's own padding, which puts
+        // rows on the same 8px/16px grid as the switcher and compose above.
+        panelClassName="scrollbar-thin"
         sections={[
           {
             items: FOLDERS.map((folder) => {

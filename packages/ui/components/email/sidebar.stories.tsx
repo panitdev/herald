@@ -7,6 +7,7 @@ import { AuthProvider } from "@/lib/auth-store"
 import { SettingsProvider } from "@/lib/settings-store"
 import { WorkspaceStoreProvider } from "@/lib/workspace-store"
 import { folderCounts } from "@/components/email/story-fixtures"
+import { SurgeAuthProvider } from "@/components/ui/surge-auth"
 
 // The workspace switcher reads its list through react-query; with no API behind
 // the story it stays empty, which is the state worth seeing here anyway.
@@ -19,6 +20,8 @@ function SidebarStory() {
 
   return (
     <QueryClientProvider client={queryClient}>
+    {/* ProfileMenu reads the Surge session; the story never signs in. */}
+    <SurgeAuthProvider baseUrl="https://surge.invalid" autoRefresh={false}>
     <SettingsProvider>
       <AuthProvider
         autoRefresh={false}
@@ -46,6 +49,7 @@ function SidebarStory() {
         </WorkspaceStoreProvider>
       </AuthProvider>
     </SettingsProvider>
+    </SurgeAuthProvider>
     </QueryClientProvider>
   )
 }
