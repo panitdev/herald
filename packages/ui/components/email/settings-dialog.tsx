@@ -20,14 +20,14 @@ import {
   DialogContent,
   DialogTitle,
   DialogDescription,
-} from "@/components/ui/dialog"
+} from "@charlotte-ui/dialog"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { AnimatedField } from "@/components/ui/animated-field"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
-import { Textarea } from "@/components/ui/textarea"
+import { Input as AnimatedField } from "@charlotte-ui/input"
+import { Label } from "@charlotte-ui/label"
+import { Switch } from "@charlotte-ui/switch"
+import { Textarea } from "@charlotte-ui/textarea"
 import { Input } from "@/components/ui/input"
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
 import {

@@ -4,7 +4,7 @@ import { Copy } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 import {
   Dialog,
   DialogContent,
@@ -12,7 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog"
+} from "@charlotte-ui/dialog"
 
 /**
  * Shows a credential the API returns exactly once. Refetching the unit will not

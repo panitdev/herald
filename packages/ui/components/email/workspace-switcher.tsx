@@ -14,7 +14,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+} from "@charlotte-ui/dropdown-menu"
 import {
   Dialog,
   DialogContent,
@@ -22,10 +22,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog"
-import { Button } from "@/components/ui/button"
+} from "@charlotte-ui/dialog"
+import { Button } from "@charlotte-ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { Label } from "@charlotte-ui/label"
 import { HeraldLogo } from "@/components/ui/logos"
 import { createWorkspace, type WorkspaceKind } from "@/lib/api"
 import { useWorkspaces } from "@/lib/workspace-store"

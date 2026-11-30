@@ -36,15 +36,15 @@ import type {
 } from "@panit/surge-client"
 import { SurgeError } from "@panit/surge-client"
 
-import { AnimatedField } from "@/components/ui/animated-field"
-import { Button } from "@/components/ui/button"
+import { Input as AnimatedField } from "@charlotte-ui/input"
+import { Button } from "@charlotte-ui/button"
 import { TotpInput } from "@/components/ui/totp-input"
 import { PassphraseInput } from "@/components/ui/passphrase-input"
 import {
   Dialog,
   DialogContent,
   DialogTitle,
-} from "@/components/ui/responsive-dialog"
+} from "@charlotte-ui/dialog"
 import { cn } from "@/lib/utils"
 
 // ─── Constants ───────────────────────────────────────────────────────────────

@@ -1,5 +1,8 @@
 @import 'tailwindcss';
-@import 'tw-animate-css';
+@import '@charlotte-ui/theme';
+/* bun's isolated linker symlinks packages out of node_modules, so the theme's
+   own @source misses them; point Tailwind at them from here. */
+@source '../node_modules/@charlotte-ui';
 
 @custom-variant dark (&:is(.dark *));
 

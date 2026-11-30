@@ -12,7 +12,7 @@ import {
   WORKSPACE_PAGE_ROUTES,
   type WorkspacePage,
 } from "@/components/email/sidebar"
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { useAppChrome } from "@/lib/app-chrome"
 

@@ -8,7 +8,7 @@ import { Outlet, createFileRoute } from "@tanstack/react-router"
 import { toast } from "sonner"
 import { useTranslation } from "react-i18next"
 
-import { AmbientBackground } from "@/components/ui/ambient-background"
+import { AmbientBackground } from "@charlotte-ui/labs/ambient-background"
 import { AppSidebar } from "@/components/email/app-sidebar"
 import { CommandMenu } from "@/components/email/command-menu"
 import { ComposePanel } from "@/components/email/compose-panel"

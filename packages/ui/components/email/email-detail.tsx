@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next"
 import type { Email } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { formatEmailDateLong } from "@/lib/email-utils"
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 import {
   Tooltip,
   TooltipContent,
@@ -32,7 +32,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+} from "@charlotte-ui/dropdown-menu"
 import { SafeEmailBody } from "./safe-email-body"
 
 type Props = {

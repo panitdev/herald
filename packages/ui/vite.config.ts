@@ -20,7 +20,11 @@ export default defineConfig(({ mode }) => {
       // Force Vite to bundle these for SSR so their react import goes through
       // Vite's resolver (which respects dedupe) rather than Node's native resolution
       // following Bun's .bun symlinks to a mismatched React version.
-      noExternal: ['react-i18next', 'i18next'],
+      // Charlotte is bundled for the same reason, and because @charlotte-ui/dialog
+      // imports @squircle-js/react, whose package.json says "type": "module" but
+      // whose `main` is CommonJS — Node's native import can't see its named
+      // exports, while Vite's resolver picks the ESM `module` entry.
+      noExternal: ['react-i18next', 'i18next', /^@charlotte-ui\//, '@squircle-js/react'],
     },
     server: {
       // Keep AGENTS.md's https://localhost.panit.dev browser-testing flow working.

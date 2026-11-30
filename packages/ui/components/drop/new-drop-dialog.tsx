@@ -4,7 +4,7 @@ import * as React from "react"
 import { ClipboardPaste, FileUp, Plus, Type, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 import {
   Dialog,
   DialogContent,
@@ -12,7 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/responsive-dialog"
+} from "@charlotte-ui/dialog"
 import type { DropItem, FileDropItem, ImageDropItem } from "@/lib/types"
 import type { NewDropMode } from "@/lib/app-chrome"
 

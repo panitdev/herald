@@ -13,6 +13,16 @@
     "build-storybook": "storybook build"
   },
   "dependencies": {
+    "@charlotte-ui/button": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/button@18cbdcf",
+    "@charlotte-ui/dialog": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/dialog@18cbdcf",
+    "@charlotte-ui/dropdown-menu": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/dropdown-menu@18cbdcf",
+    "@charlotte-ui/input": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/input@18cbdcf",
+    "@charlotte-ui/label": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/label@18cbdcf",
+    "@charlotte-ui/labs": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/labs@18cbdcf",
+    "@charlotte-ui/select": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/select@18cbdcf",
+    "@charlotte-ui/switch": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/switch@18cbdcf",
+    "@charlotte-ui/textarea": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/textarea@18cbdcf",
+    "@charlotte-ui/theme": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/theme@18cbdcf",
     "@hookform/resolvers": "^3.9.1",
     "@panit/surge-client": "npm:@jsr/panit__surge-client@^0.2.0",
     "@radix-ui/react-accordion": "1.2.12",
@@ -84,7 +94,6 @@
     "@vitejs/plugin-react": "^5.0.0",
     "storybook": "^10.4.5",
     "tailwindcss": "^4.2.0",
-    "tw-animate-css": "1.3.3",
     "typescript": "5.7.3",
     "vite": "^8.0.0"
   }

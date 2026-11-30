@@ -22,7 +22,7 @@ import {
   SurgeAuthProvider,
 } from "@/components/ui/surge-auth"
 import { getSurgeClient } from "@/lib/surge"
-import { AmbientBackground } from "@/components/ui/ambient-background"
+import { AmbientBackground } from "@charlotte-ui/labs/ambient-background"
 import { HeraldLogo } from "@/components/ui/logos"
 import { Toaster } from "@/components/ui/sonner"
 import { ErrorBoundary } from "@/components/error-boundary"

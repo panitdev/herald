@@ -75,5 +75,7 @@ When you have updated routes, have routeTree.gen.ts regenerated and staged befor
 
 ## Browser interaction
 
-Use `https://localhost.panit.dev` instead of `http://localhost:3000` for real
-browser testing.
+Use `http://localhost:3000` for real browser testing. Run the API in Surge test
+mode (`SURGE_TEST_PROVIDER=true` plus `cargo run -p herald-api --features
+test-provider`); every request is then authenticated as a fixed test identity,
+so no login or cookie domain is needed.

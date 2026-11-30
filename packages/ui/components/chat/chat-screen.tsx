@@ -17,7 +17,7 @@ import {
   participantAvatar,
 } from "@/lib/chat"
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 
 type Props = {
   conversation: ChatConversation | null

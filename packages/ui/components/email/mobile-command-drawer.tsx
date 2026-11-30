@@ -34,7 +34,7 @@ import {
   CommandDrawerGroup,
   CommandDrawerItem,
   CommandDrawerNest,
-} from "@/components/ui/command-drawer"
+} from "@charlotte-ui/labs/command-drawer"
 import { Input } from "@/components/ui/input"
 import { useDialogHistory } from "@/hooks/use-dialog-history"
 import { contactsQuery, userSearchQuery } from "@/lib/queries"

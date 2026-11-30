@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Download, ExternalLink, File, Image, Link, Package, Trash2, Type } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 import { dropTitle } from "@/lib/drop-store"
 import type { Drop, DropItem, FileDropItem, ImageDropItem } from "@/lib/types"
 

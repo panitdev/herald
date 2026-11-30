@@ -4,7 +4,7 @@ import * as React from "react"
 import { ClipboardPaste, FileUp, Plus, Type, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 import {
   Sheet,
   SheetContent,

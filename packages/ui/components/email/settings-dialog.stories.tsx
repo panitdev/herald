@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 
 import { SettingsDialog } from "@/components/email/settings-dialog"
-import { Button } from "@/components/ui/button"
+import { Button } from "@charlotte-ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import { AuthProvider } from "@/lib/auth-store"
 import { SettingsProvider } from "@/lib/settings-store"
