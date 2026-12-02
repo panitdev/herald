@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "herald",
+  "project_id": "72c7f48c-791a-4275-af4a-d452217267e9"
+}
