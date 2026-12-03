@@ -225,7 +225,6 @@ async fn build_auth(config: &Config) -> AuthSetup {
                 surge::router::BrowserRouterConfig {
                     rate_limiter: Some(rate_limiter),
                     return_origins: Some(config.cors_origins.clone()),
-                    registration: Some(surge::router::RegistrationMode::Open),
                     factor_policy: Some(surge::router::FactorPolicy::None),
                     allow_inline: Some(true),
                     ..browser_config(config, session_ttl)
@@ -258,10 +257,11 @@ fn browser_config(
         session_cors_origins: config.cors_origins.clone(),
         rate_limiter: None,
         return_origins: None,
-        registration: None,
+        bare_identifier_directory: Some(uuid::Uuid::from_u128(1)),
         factor_policy: None,
         allow_inline: None,
-        oauth_bridge: None,
+        browser_public_origin: None,
+        multi_account: true,
         maintenance_interval: None,
     }
 }

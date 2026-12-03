@@ -12,7 +12,7 @@ pub struct Config {
     /// it as the engine's session TTL; in remote mode the upstream
     /// surge-server owns expiry and this only describes it.
     pub surge_session_ttl_hours: u64,
-    pub mail_domain: String,
+    pub system_receiver_domain: String,
     pub blob_store_root: PathBuf,
     pub api_port: u16,
     pub cors_origins: Vec<String>,
@@ -46,11 +46,11 @@ impl SurgeMode {
 
         match env::var("SURGE_MODE").as_deref() {
             Ok("embedded") => Self::Embedded {
-                pepper: env::var("SURGE_PEPPER").expect("SURGE_PEPPER must be set in embedded mode"),
+                pepper: env::var("SURGE_PEPPER")
+                    .expect("SURGE_PEPPER must be set in embedded mode"),
             },
             _ => Self::Remote {
-                url: env::var("SURGE_URL")
-                    .unwrap_or_else(|_| "http://localhost:3000".to_owned()),
+                url: env::var("SURGE_URL").unwrap_or_else(|_| "http://localhost:3000".to_owned()),
                 service_token: env::var("SURGE_SERVICE_TOKEN")
                     .expect("SURGE_SERVICE_TOKEN must be set in remote mode"),
             },
@@ -118,7 +118,8 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(720),
-            mail_domain: env::var("MAIL_DOMAIN").unwrap_or_else(|_| "panit.dev".to_owned()),
+            system_receiver_domain: env::var("SYSTEM_RECEIVER_DOMAIN")
+                .unwrap_or_else(|_| "panit.dev".to_owned()),
             blob_store_root: env::var("BLOB_STORE_ROOT")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from("./data/blobs")),

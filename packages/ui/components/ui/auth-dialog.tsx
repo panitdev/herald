@@ -738,8 +738,11 @@ function LoginView({
     setError(null)
 
     try {
+      await surgeClient.identify(flowId, {
+        identifier: username,
+        csrf_token: csrfToken,
+      })
       const result = await surgeClient.submitPassword(flowId, {
-        username,
         password,
         csrf_token: csrfToken,
       })
@@ -795,8 +798,11 @@ function LoginView({
     setError(null)
 
     try {
+      await surgeClient.identify(flowId, {
+        identifier: username,
+        csrf_token: csrfToken,
+      })
       const result = await surgeClient.submitPassphrase(flowId, {
-        username,
         passphrase: phrase,
         csrf_token: csrfToken,
       })
@@ -1105,10 +1111,12 @@ function RegisterView({
     setError(null)
 
     try {
+      await surgeClient.identify(flowId, {
+        identifier: username,
+        csrf_token: csrfToken,
+      })
       const result = await surgeClient.register(flowId, {
-        username,
         password,
-        display_name: "",
         csrf_token: csrfToken,
       })
       onAuthenticated(result)
@@ -1277,8 +1285,11 @@ function ResetPasswordView({
     setError(null)
 
     try {
+      await surgeClient.identify(flowId, {
+        identifier: username,
+        csrf_token: csrfToken,
+      })
       const result = await surgeClient.recoverPassword(flowId, {
-        username,
         passphrase: passphrase.trim(),
         new_password: password,
         csrf_token: csrfToken,

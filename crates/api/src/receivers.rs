@@ -164,8 +164,8 @@ pub async fn find_for_domain(
 }
 
 /// What `user_id` may do with `receiver` — entirely a question about its
-/// workspace. Receivers in the system workspace are usable by everyone (that is
-/// what keeps open signup on `MAIL_DOMAIN` working) but administered by nobody.
+/// workspace. Receivers in the system workspace are usable by everyone but
+/// administered by nobody.
 pub async fn access_for(
     conn: &mut AsyncPgConnection,
     receiver: &EmailReceiverRecord,
@@ -220,7 +220,7 @@ pub async fn ensure_system_receiver(state: &AppState) -> Result<EmailReceiverRec
     let mut conn = state.db.get().await?;
     let workspace = workspaces::system_workspace(&mut conn).await?;
 
-    let mail_domain = state.config.mail_domain.to_lowercase();
+    let mail_domain = state.config.system_receiver_domain.to_lowercase();
     let config = json!({ "worker_url": state.config.worker_url });
     let secret = json!({ "worker_token": state.config.internal_secret });
     let token_hash = hash_token(&state.config.internal_secret);
@@ -255,7 +255,7 @@ pub async fn ensure_system_receiver(state: &AppState) -> Result<EmailReceiverRec
 
             match updated {
                 Ok(receiver) => receiver,
-                // `MAIL_DOMAIN` now names a domain some user already claimed.
+                // `SYSTEM_RECEIVER_DOMAIN` now names a domain some user already claimed.
                 // Booting matters more than owning the domain, so keep the rest
                 // of the configuration and leave the claim where it is.
                 Err(diesel::result::Error::DatabaseError(
@@ -264,7 +264,7 @@ pub async fn ensure_system_receiver(state: &AppState) -> Result<EmailReceiverRec
                 )) => {
                     tracing::warn!(
                         mail_domain = %mail_domain,
-                        "MAIL_DOMAIN is already claimed by another receiver; \
+                        "SYSTEM_RECEIVER_DOMAIN is already claimed by another receiver; \
                          leaving the system receiver unpinned"
                     );
                     diesel::update(email_receivers::table.find(existing.id))

@@ -304,14 +304,13 @@ async fn update_me(
 ///
 /// With user-registered receivers, claiming is an authority question: an
 /// address may only be claimed under a domain whose receiver the caller is a
-/// member of. The system receiver keeps `MAIL_DOMAIN` open to everyone, which
-/// is what preserves the previous behaviour.
+/// member of. Account address allocation is owned by Surge.
 async fn create_address(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Json(input): Json<CreateAddressRequest>,
 ) -> ApiResult<Json<CreateAddressResponse>> {
-    let normalized = normalize_address_input(&input.address, &state.config.mail_domain)?;
+    let normalized = normalize_address_input(&input.address)?;
     let mut conn = state.db.get().await?;
 
     let (_, domain) = normalized
@@ -507,20 +506,14 @@ fn address_response(address: &Address) -> AddressResponse {
     }
 }
 
-/// Normalize a claimed address. A bare local part is completed with the
-/// deployment domain; a full address may name any domain, because which domains
-/// are claimable is decided by receiver membership rather than by config.
-fn normalize_address_input(value: &str, mail_domain: &str) -> Result<String, AppError> {
+/// Require a complete address; only Surge may allocate account addresses.
+fn normalize_address_input(value: &str) -> Result<String, AppError> {
     let trimmed = value.trim().to_lowercase();
     if trimmed.is_empty() {
         return Err(AppError::BadRequest("address is required".into()));
     }
 
-    let normalized = if trimmed.contains('@') {
-        trimmed
-    } else {
-        format!("{trimmed}@{}", mail_domain.to_lowercase())
-    };
+    let normalized = trimmed;
 
     let Some((local, domain)) = normalized.split_once('@') else {
         return Err(AppError::BadRequest(
@@ -616,4 +609,15 @@ fn validate_avatar_bytes(bytes: &Bytes) -> Result<(), AppError> {
         return Err(AppError::BadRequest("avatar_url is too large".into()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod address_input_tests {
+    use super::normalize_address_input;
+
+    #[test]
+    fn addresses_must_be_complete_instead_of_using_a_deployment_domain() {
+        assert!(normalize_address_input("alice").is_err());
+        assert_eq!(normalize_address_input(" Alice@Tenant.Test ").unwrap(), "alice@tenant.test");
+    }
 }

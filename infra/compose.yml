@@ -27,7 +27,7 @@ services:
       # perimeter at /v1 and uses this as its allowed origin, so the API
       # refuses to start without it. Comma-separated for multiple origins.
       CORS_ORIGIN: ${CORS_ORIGIN:-https://herald.panit.dev}
-      MAIL_DOMAIN: ${MAIL_DOMAIN:-panit.dev}
+      SYSTEM_RECEIVER_DOMAIN: ${SYSTEM_RECEIVER_DOMAIN:-panit.dev}
       SNOWFLAKE_MACHINE_ID: ${SNOWFLAKE_MACHINE_ID:-1}
       SNOWFLAKE_NODE_ID: ${SNOWFLAKE_NODE_ID:-1}
     ports:
