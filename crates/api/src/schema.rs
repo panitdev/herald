@@ -66,6 +66,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    mail_domains (name) {
+        name -> Text,
+        records -> Jsonb,
+        check_status -> Jsonb,
+        checked_at -> Nullable<Timestamptz>,
+        error -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
     email_senders (id) {
         id             -> Int8,
         provider       -> Text,
@@ -78,6 +88,7 @@ diesel::table! {
         created_at     -> Timestamptz,
         updated_at     -> Timestamptz,
         directory_id   -> Uuid,
+        domain_disabled -> Bool,
     }
 }
 
@@ -94,6 +105,7 @@ diesel::table! {
         created_at         -> Timestamptz,
         updated_at         -> Timestamptz,
         directory_id       -> Uuid,
+        domain_disabled -> Bool,
     }
 }
 
@@ -232,6 +244,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     email_receivers,
     email_senders,
     mailboxes,
+    mail_domains,
     message_mailboxes,
     message_recipients,
     messages,

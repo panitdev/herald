@@ -407,6 +407,14 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
         return Ok(());
     }
 
+    // Recovery still persists mail for a suspended receiver. Leave it pending
+    // and keep the R2 copy until the unit is eligible to deliver again.
+    if !receiver.is_active {
+        return Err(AppError::ServiceUnavailable(
+            "receiver is disabled; mail retained for retry".into(),
+        ));
+    }
+
     let raw_key = mail.blob_key.clone();
 
     let raw = state.blob_store.get(&raw_key).await?.bytes;

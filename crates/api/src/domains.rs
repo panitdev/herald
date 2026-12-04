@@ -40,12 +40,18 @@ pub async fn require_verified(
                 .map_err(|_| AppError::BadRequest("invalid SURGE_URL".into()))?
                 .pop_if_empty()
                 .extend(["v1", "domains", &name]);
-            state
+            let response = state
                 .http
                 .get(endpoint)
                 .bearer_auth(service_token)
                 .send()
-                .await?
+                .await?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                return Err(AppError::Forbidden(format!(
+                    "Surge no longer reports domain {name}"
+                )));
+            }
+            response
                 .error_for_status()
                 .map_err(|err| {
                     AppError::ServiceUnavailable(format!(
@@ -57,9 +63,18 @@ pub async fn require_verified(
         }
         SurgeMode::Embedded { .. } => {
             let embedded = state.embedded_auth.as_ref().ok_or(AppError::Internal)?;
-            let domain = embedded.engine().get_domain(&name).await.map_err(|err| {
-                AppError::ServiceUnavailable(format!("Surge domain read failed for {name}: {err}"))
-            })?;
+            let domain = embedded
+                .engine()
+                .get_domain(&name)
+                .await
+                .map_err(|err| match err {
+                    surge::AuthError::NotFound => {
+                        AppError::Forbidden(format!("Surge no longer reports domain {name}"))
+                    }
+                    _ => AppError::ServiceUnavailable(format!(
+                        "Surge domain read failed for {name}: {err}"
+                    )),
+                })?;
             Domain {
                 name: domain.name,
                 directory_id: domain.directory_id,

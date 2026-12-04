@@ -84,5 +84,9 @@ roles are available. The bundled worker authenticates as the deployment's system
 receiver, provisioned on startup from `HERALD_INTERNAL_SECRET`,
 `SYSTEM_RECEIVER_DOMAIN`, and `SYSTEM_DIRECTORY_ID` (default: Surge's default
 directory UUID). Startup requires Surge to report the domain verified for that
-directory; remote service tokens need `domain_read`. See
+directory; remote service tokens need `domain_read`. Existing receivers are
+suspended on verification failure so their staged mail can still be recovered.
+Mail units also require configured, passing DNS records. Use the operator
+`bind-mail-domain` command for ordinary domain bindings; one reconciliation job
+rechecks ownership and mail DNS every three minutes. See
 `internal-docs/email-units.md`.

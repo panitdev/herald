@@ -105,6 +105,17 @@ async fn scratch() -> (
         realtime: Default::default(),
         system_email: None,
     };
+    {
+        let mut conn = state.db.get().await.unwrap();
+        diesel::insert_into(crate::schema::mail_domains::table)
+            .values((
+                crate::schema::mail_domains::name.eq("tenant.test"),
+                crate::schema::mail_domains::records.eq(mail_records()),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
     (state, admin, name, server, reply)
 }
 
@@ -250,7 +261,9 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
             json!({"name":"tenant.test", "directory_id": Uuid::new_v4(), "verified_at":"2026-12-01T00:00:00Z"}),
         ] {
             reply.write().await.1 = invalid;
-            let err = receivers::ensure_system_receiver(&state).await.unwrap_err();
+            let err = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+                .await
+                .unwrap_err();
             assert!(err.to_string().contains("tenant.test"));
             assert!(err.to_string().contains(&DEFAULT_DIRECTORY_ID.to_string()));
             assert_eq!(
@@ -264,7 +277,7 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
         }
         reply.write().await.0 = StatusCode::FORBIDDEN;
         assert!(matches!(
-            receivers::ensure_system_receiver(&state).await,
+            receivers::ensure_system_receiver_with_dns(&state, &TestDns(true)).await,
             Err(AppError::ServiceUnavailable(_))
         ));
         *reply.write().await = (
@@ -293,9 +306,13 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
             .execute(&mut conn)
             .await
             .unwrap();
-        let first = receivers::ensure_system_receiver(&state).await.unwrap();
+        let first = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+            .await
+            .unwrap();
         assert_eq!(first.id, 900);
-        let repeated = receivers::ensure_system_receiver(&state).await.unwrap();
+        let repeated = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+            .await
+            .unwrap();
         assert_eq!(first.id, repeated.id);
         assert_eq!(
             first.inbound_token_hash,
@@ -323,7 +340,7 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
         let mut rotated = state.clone();
         rotated.config.internal_secret = "rotated-worker-token".into();
         assert_eq!(
-            receivers::ensure_system_receiver(&rotated)
+            receivers::ensure_system_receiver_with_dns(&rotated, &TestDns(true))
                 .await
                 .unwrap()
                 .id,
@@ -336,6 +353,351 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
                 .unwrap()
                 .id,
             first.id
+        );
+    }
+    cleanup(state, admin, name, server).await;
+}
+
+fn mail_records() -> Value {
+    json!([
+        {"purpose":"mx", "name":"tenant.test", "record_type":"MX", "value":"10 mx.tenant.test."},
+        {"purpose":"spf", "name":"tenant.test", "record_type":"TXT", "value":"v=spf1 -all"},
+        {"purpose":"dkim", "name":"mail._domainkey.tenant.test", "record_type":"CNAME", "value":"key.provider.test."},
+        {"purpose":"dmarc", "name":"_dmarc.tenant.test", "record_type":"TXT", "value":"v=DMARC1; p=reject"}
+    ])
+}
+
+struct TestDns(bool);
+#[async_trait::async_trait]
+impl crate::mail_domains::Dns for TestDns {
+    async fn lookup(
+        &self,
+        name: &str,
+        kind: hickory_resolver::proto::rr::RecordType,
+    ) -> Result<Vec<String>, AppError> {
+        if !self.0 {
+            return Ok(vec![]);
+        }
+        Ok(match (name, kind) {
+            ("tenant.test", hickory_resolver::proto::rr::RecordType::MX) => {
+                vec!["10 MX.TENANT.TEST.".into()]
+            }
+            ("tenant.test", _) => vec!["v=spf1 -all".into()],
+            ("mail._domainkey.tenant.test", _) => vec!["key.provider.test.".into()],
+            ("_dmarc.tenant.test", _) => vec!["v=DMARC1; p=reject".into()],
+            _ => vec![],
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
+async fn domain_binding_and_reconciliation_require_surge_and_mail_dns() {
+    use crate::{mail_domains, schema::email_senders};
+    let (state, admin, name, server, reply) = scratch().await;
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute("INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash) VALUES
+            (1, 'receiver', '00000000-0000-0000-0000-000000000001', 'token');
+            INSERT INTO email_senders (id, display_name, directory_id, provider) VALUES
+            (1, 'sender', '00000000-0000-0000-0000-000000000001', 'resend');").await.unwrap();
+        let verified = reply.read().await.1.clone();
+        for invalid in [
+            json!({"name":"tenant.test","directory_id":DEFAULT_DIRECTORY_ID,"verified_at":null}),
+            json!({"name":"tenant.test","directory_id":Uuid::new_v4(),"verified_at":"2026-12-01T00:00:00Z"}),
+        ] {
+            reply.write().await.1 = invalid;
+            for unit in ["receiver", "sender"] {
+                assert!(matches!(
+                    mail_domains::bind(&state, unit, 1, "tenant.test", &TestDns(true)).await,
+                    Err(AppError::Forbidden(_))
+                ));
+            }
+        }
+        assert_eq!(
+            email_receivers::table
+                .find(1)
+                .select(email_receivers::mail_domain)
+                .first::<Option<String>>(&mut conn)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            email_senders::table
+                .find(1)
+                .select(email_senders::mail_domain)
+                .first::<Option<String>>(&mut conn)
+                .await
+                .unwrap(),
+            None
+        );
+        reply.write().await.1 = verified.clone();
+        // Verified ownership alone cannot activate mail units.
+        for unit in ["receiver", "sender"] {
+            mail_domains::bind(&state, unit, 1, "TENANT.TEST.", &TestDns(false))
+                .await
+                .unwrap();
+        }
+        assert!(!email_receivers::table
+            .find(1)
+            .select(email_receivers::is_active)
+            .first::<bool>(&mut conn)
+            .await
+            .unwrap());
+        assert!(!email_senders::table
+            .find(1)
+            .select(email_senders::is_active)
+            .first::<bool>(&mut conn)
+            .await
+            .unwrap());
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
+        assert!(email_receivers::table
+            .find(1)
+            .select(email_receivers::is_active)
+            .first::<bool>(&mut conn)
+            .await
+            .unwrap());
+        assert!(email_senders::table
+            .find(1)
+            .select(email_senders::is_active)
+            .first::<bool>(&mut conn)
+            .await
+            .unwrap());
+        for response in [
+            (StatusCode::NOT_FOUND, json!({})),
+            (
+                StatusCode::OK,
+                json!({"name":"tenant.test","directory_id":Uuid::new_v4(),"verified_at":"2026-12-01T00:00:00Z"}),
+            ),
+            (
+                StatusCode::OK,
+                json!({"name":"tenant.test","directory_id":DEFAULT_DIRECTORY_ID,"verified_at":null}),
+            ),
+            (StatusCode::SERVICE_UNAVAILABLE, json!({})),
+        ] {
+            *reply.write().await = response;
+            mail_domains::reconcile(&state, &TestDns(true))
+                .await
+                .unwrap();
+            assert!(!email_receivers::table
+                .find(1)
+                .select(email_receivers::is_active)
+                .first::<bool>(&mut conn)
+                .await
+                .unwrap());
+            assert!(!email_senders::table
+                .find(1)
+                .select(email_senders::is_active)
+                .first::<bool>(&mut conn)
+                .await
+                .unwrap());
+            *reply.write().await = (StatusCode::OK, verified.clone());
+            mail_domains::reconcile(&state, &TestDns(true))
+                .await
+                .unwrap();
+        }
+        mail_domains::reconcile(&state, &TestDns(false))
+            .await
+            .unwrap();
+        assert!(!email_receivers::table
+            .find(1)
+            .select(email_receivers::is_active)
+            .first::<bool>(&mut conn)
+            .await
+            .unwrap());
+        // An explicit operator disable survives successful reconciliation.
+        diesel::update(email_senders::table.find(1))
+            .set((
+                email_senders::is_active.eq(false),
+                email_senders::domain_disabled.eq(false),
+            ))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
+        assert!(email_receivers::table
+            .find(1)
+            .select(email_receivers::is_active)
+            .first::<bool>(&mut conn)
+            .await
+            .unwrap());
+        assert!(!email_senders::table
+            .find(1)
+            .select(email_senders::is_active)
+            .first::<bool>(&mut conn)
+            .await
+            .unwrap());
+    }
+    cleanup(state, admin, name, server).await;
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
+async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverification() {
+    use crate::{
+        mail_domains,
+        schema::{addresses, mailboxes, messages, raw_inbound_mails},
+        worker_client::{
+            InboundWorkerClient, InboundWorkerFactory, MockWorkerClient, WorkerEndpoint,
+        },
+    };
+    struct Factory(Arc<MockWorkerClient>);
+    impl InboundWorkerFactory for Factory {
+        fn client_for(&self, _: &WorkerEndpoint) -> Arc<dyn InboundWorkerClient> {
+            self.0.clone()
+        }
+    }
+    let (mut state, admin, name, server, reply) = scratch().await;
+    let worker = Arc::new(MockWorkerClient::new());
+    state.workers = Arc::new(Factory(worker.clone()));
+    state.system_email = Some(
+        crate::email::build_sender(
+            state.http.clone(),
+            crate::email::EmailProvider::Resend,
+            &json!({}),
+            Some(&json!({"api_key":"test-key"})),
+        )
+        .unwrap(),
+    );
+    let receiver = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+        .await
+        .unwrap();
+    let verified = reply.read().await.1.clone();
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute("INSERT INTO addresses (id, address, surge_address_id) VALUES
+            (1, 'alice@tenant.test', '00000000-0000-0000-0000-000000000011');
+            INSERT INTO users (id, identity_id, directory_id, address_id) VALUES
+            (1, '00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000001', 1);").await.unwrap();
+        diesel::update(addresses::table.find(1))
+            .set(addresses::receiver_id.eq(receiver.id))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        crate::mailboxes::ensure_system_mailboxes(&mut conn, &state.ids, 1)
+            .await
+            .unwrap();
+        let mailbox_count = mailboxes::table
+            .count()
+            .get_result::<i64>(&mut conn)
+            .await
+            .unwrap();
+        assert!(registry::resolve_sender(&state, 1, Some("tenant.test"))
+            .await
+            .is_ok());
+        assert!(registry::resolve_sender(&state, 1, Some("other.test"))
+            .await
+            .is_err());
+        // An MX-ready deployment cannot bypass failed outbound records through
+        // its environment sender.
+        diesel::update(crate::schema::mail_domains::table.find("tenant.test"))
+            .set(crate::schema::mail_domains::records.eq(json!([mail_records()[0].clone()])))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
+        assert!(
+            receivers::load(&state, receiver.id)
+                .await
+                .unwrap()
+                .is_active
+        );
+        assert!(registry::resolve_sender(&state, 1, Some("tenant.test"))
+            .await
+            .is_err());
+        diesel::update(crate::schema::mail_domains::table.find("tenant.test"))
+            .set(crate::schema::mail_domains::records.eq(mail_records()))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        *reply.write().await = (StatusCode::NOT_FOUND, json!({}));
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
+        // Restart must still admit recovery when the deployment domain is gone.
+        assert!(
+            !receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+                .await
+                .unwrap()
+                .is_active
+        );
+        assert!(
+            receivers::authenticate(&state, &state.config.internal_secret)
+                .await
+                .is_err()
+        );
+        assert!(registry::resolve_sender(&state, 1, Some("tenant.test"))
+            .await
+            .is_err());
+        let raw = bytes::Bytes::from_static(b"From: sender@example.test\r\nTo: alice@tenant.test\r\nSubject: retained mail\r\n\r\nbody");
+        worker.seed("inbound/suspended.eml", raw.clone());
+        crate::recover_from_r2(state.clone()).await;
+        let (id, receiver_id, blob_key) = raw_inbound_mails::table
+            .select((
+                raw_inbound_mails::id,
+                raw_inbound_mails::receiver_id,
+                raw_inbound_mails::blob_key,
+            ))
+            .first::<(i64, Option<i64>, String)>(&mut conn)
+            .await
+            .unwrap();
+        crate::mail::process_inbound_mail(state.clone(), id).await;
+        assert_eq!(receiver_id, Some(receiver.id));
+        assert_eq!(state.blob_store.get(&blob_key).await.unwrap().bytes, raw);
+        crate::recover_from_r2(state.clone()).await;
+        assert_eq!(worker.list_unprocessed().await.unwrap().len(), 1);
+        assert_eq!(
+            messages::table
+                .count()
+                .get_result::<i64>(&mut conn)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(raw_inbound_mails::table
+            .find(id)
+            .select(raw_inbound_mails::processed_at)
+            .first::<Option<chrono::DateTime<chrono::Utc>>>(&mut conn)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            mailboxes::table
+                .count()
+                .get_result::<i64>(&mut conn)
+                .await
+                .unwrap(),
+            mailbox_count
+        );
+        *reply.write().await = (StatusCode::OK, verified);
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
+        crate::mail::process_inbound_mail(state.clone(), id).await;
+        assert_eq!(
+            messages::table
+                .count()
+                .get_result::<i64>(&mut conn)
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(worker.list_unprocessed().await.unwrap().is_empty());
+        crate::recover_from_r2(state.clone()).await;
+        assert_eq!(
+            messages::table
+                .count()
+                .get_result::<i64>(&mut conn)
+                .await
+                .unwrap(),
+            1
         );
     }
     cleanup(state, admin, name, server).await;

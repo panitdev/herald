@@ -17,6 +17,7 @@ mod email;
 mod error;
 mod ids;
 mod mail;
+mod mail_domains;
 mod mail_parser;
 mod mailboxes;
 mod models;
@@ -30,7 +31,7 @@ mod worker_client;
 use blob_store::{DynBlobStore, FsBlobStore};
 use config::{Config, SystemEmailConfig};
 use email::{build_sender, DynEmailSender, EmailProvider};
-use mail::{ingest_raw_mail, process_inbound_mail, requeue_pending_inbound_mail};
+use mail::{ingest_raw_mail, process_inbound_mail};
 use serde_json::json;
 use state::AppState;
 use worker_client::{HttpWorkerFactory, InboundWorkerFactory};
@@ -88,6 +89,19 @@ async fn main() {
         embedded_auth: auth_setup.embedded,
     };
 
+    // Operator-only command, using deployment credentials, never session claims.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        if args.len() != 4 || args[0] != "bind-mail-domain" {
+            panic!("usage: herald-api bind-mail-domain <receiver|sender> <id> <domain>");
+        }
+        let id = args[2].parse().expect("unit id must be an integer");
+        mail_domains::bind(&state, &args[1], id, &args[3], &mail_domains::SystemDns)
+            .await
+            .expect("failed to bind mail domain");
+        return;
+    }
+
     // The deployment-wide receiver must exist before anything replays mail:
     // legacy raw rows and the bundled Cloudflare worker both resolve to it.
     // Fatal like migrations: without it, legacy mail and the bundled worker have
@@ -98,13 +112,13 @@ async fn main() {
     tracing::info!(
         receiver_id = system_receiver.id,
         mail_domain = ?system_receiver.mail_domain,
-        "system email receiver ready"
+        is_active = system_receiver.is_active,
+        "system email receiver provisioned"
     );
 
-    tokio::spawn(requeue_pending_inbound_mail(state.clone()));
-
-    // Run recovery pipeline on startup
-    tokio::spawn(recover_from_r2(state.clone()));
+    // One job checks Surge ownership and mail DNS, retries deferred mail, and
+    // recovers staging for active and suspended receivers alike.
+    tokio::spawn(mail_domains::run(state.clone()));
 
     let cors_origins = config
         .cors_origins
@@ -312,7 +326,7 @@ fn build_system_email_sender(config: &Config, http: &reqwest::Client) -> Option<
 /// during downtime and replay them. Every registered receiver stages into its
 /// own bucket, so the scan runs once per receiver that exposes an endpoint.
 async fn recover_from_r2(state: AppState) {
-    use diesel::{ExpressionMethods, QueryDsl, SelectableHelper};
+    use diesel::{QueryDsl, SelectableHelper};
     use diesel_async::RunQueryDsl;
 
     let receivers_to_scan = {
@@ -321,7 +335,6 @@ async fn recover_from_r2(state: AppState) {
             return;
         };
         match schema::email_receivers::table
-            .filter(schema::email_receivers::is_active.eq(true))
             .select(models::email_receiver::EmailReceiverRecord::as_select())
             .load(&mut conn)
             .await
@@ -364,11 +377,13 @@ async fn recover_receiver_from_r2(
     );
 
     for item in items {
-        let exists = exists_by_r2_key(state, &item.key).await;
-
-        if exists {
-            // Mail is already persisted locally, so the fallback R2 object can be removed.
-            // This covers both delete retries and restart races after recovery inserted the row.
+        if let Some(processed) = recovered_by_r2_key(state, &item.key, receiver.id).await {
+            if !processed {
+                // Retain staging while delivery is suspended or pending. The
+                // normal retry queue handles the locally persisted raw mail.
+                continue;
+            }
+            // Processing finished locally; retry any interrupted staging cleanup.
             if let Err(e) = worker.delete_unprocessed(&item.key).await {
                 tracing::warn!(
                     key = %item.key,
@@ -405,20 +420,21 @@ async fn recover_receiver_from_r2(
     tracing::info!(receiver_id = receiver.id, "R2 recovery scan complete");
 }
 
-async fn exists_by_r2_key(state: &AppState, key: &str) -> bool {
+async fn recovered_by_r2_key(state: &AppState, key: &str, receiver_id: i64) -> Option<bool> {
     use diesel::ExpressionMethods;
     use diesel::QueryDsl;
     use diesel_async::RunQueryDsl;
 
     let Ok(mut conn) = state.db.get().await else {
-        return false;
+        return None;
     };
-    let result: Result<i64, _> = schema::raw_inbound_mails::table
+    let result: Result<Option<chrono::DateTime<chrono::Utc>>, _> = schema::raw_inbound_mails::table
         .filter(schema::raw_inbound_mails::r2_key.eq(key))
-        .select(schema::raw_inbound_mails::id)
+        .filter(schema::raw_inbound_mails::receiver_id.eq(receiver_id))
+        .select(schema::raw_inbound_mails::processed_at)
         .first(&mut conn)
         .await;
-    result.is_ok()
+    result.ok().map(|processed_at| processed_at.is_some())
 }
 
 async fn insert_recovered(

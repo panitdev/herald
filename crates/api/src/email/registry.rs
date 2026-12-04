@@ -72,6 +72,32 @@ pub async fn resolve_sender(
             "no email sender is configured for this directory".into(),
         ));
     }
+    let system_receiver = crate::receivers::system_receiver(&mut conn, state).await?;
+    if !system_receiver.is_some_and(|r| {
+        r.is_active
+            && from_domain.is_some_and(|domain| {
+                r.mail_domain
+                    .as_deref()
+                    .is_some_and(|pinned| pinned.eq_ignore_ascii_case(domain))
+            })
+    }) {
+        return Err(AppError::BadRequest(
+            "system sending domain is disabled or does not match".into(),
+        ));
+    }
+    let outbound_ready: Option<serde_json::Value> = crate::schema::mail_domains::table
+        .find(state.config.system_receiver_domain.to_ascii_lowercase())
+        .select(crate::schema::mail_domains::check_status)
+        .first(&mut conn)
+        .await
+        .optional()?;
+    if !outbound_ready.is_some_and(|checks| {
+        checks.get("outbound").and_then(serde_json::Value::as_bool) == Some(true)
+    }) {
+        return Err(AppError::BadRequest(
+            "system sending domain mail records are not ready".into(),
+        ));
+    }
     state.system_email.clone().ok_or_else(|| {
         AppError::BadRequest("no email sender is configured for this account".into())
     })
@@ -142,6 +168,16 @@ pub async fn resolve_sender_for_address(
         if !record.is_active {
             return Err(AppError::BadRequest(
                 "the sender bound to this address is disabled".into(),
+            ));
+        }
+        if eligibility_score(
+            &record,
+            normalized.split_once('@').map(|(_, domain)| domain),
+        )
+        .is_none()
+        {
+            return Err(AppError::BadRequest(
+                "sender does not match the sending domain".into(),
             ));
         }
         return build_from_record(state.http.clone(), &record);
