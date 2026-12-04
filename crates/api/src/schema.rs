@@ -71,6 +71,8 @@ diesel::table! {
         check_status -> Jsonb,
         checked_at -> Nullable<Timestamptz>,
         error -> Nullable<Text>,
+        directory_id -> Nullable<Uuid>,
+        surge_checked_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -82,7 +84,7 @@ diesel::table! {
         from_address   -> Nullable<Text>,
         config         -> Jsonb,
         secret         -> Nullable<Jsonb>,
-        is_active      -> Bool,
+        enabled        -> Bool,
         created_at     -> Timestamptz,
         updated_at     -> Timestamptz,
         directory_id   -> Uuid,
@@ -97,7 +99,7 @@ diesel::table! {
         secret             -> Nullable<Jsonb>,
         inbound_token_hash -> Text,
         inbound_token_hint -> Text,
-        is_active          -> Bool,
+        enabled            -> Bool,
         created_at         -> Timestamptz,
         updated_at         -> Timestamptz,
         directory_id       -> Uuid,
@@ -249,6 +251,7 @@ diesel::allow_tables_to_appear_in_same_query!(
 
 diesel::joinable!(email_receivers -> directories (directory_id));
 diesel::joinable!(email_senders -> directories (directory_id));
+diesel::joinable!(mail_domains -> directories (directory_id));
 
 diesel::joinable!(users -> addresses (address_id));
 diesel::joinable!(users -> directories (directory_id));

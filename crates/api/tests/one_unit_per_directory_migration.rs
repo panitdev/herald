@@ -70,7 +70,7 @@ fn seed(conn: &mut PgConnection) {
         INSERT INTO directories (id) VALUES ('00000000-0000-0000-0000-000000000002');
         INSERT INTO email_receivers (id, display_name, inbound_token_hash, directory_id, mail_domain, domain_disabled, is_active) VALUES
             (20, 'deployment', 'keep-token', '00000000-0000-0000-0000-000000000001', 'tenant.test', true, false),
-            (21, 'other', 'other-token', '00000000-0000-0000-0000-000000000002', NULL, false, true);
+            (21, 'other', 'other-token', '00000000-0000-0000-0000-000000000002', NULL, false, false);
         INSERT INTO email_senders (id, display_name, provider, directory_id, mail_domain) VALUES
             (30, 'deployment', 'resend', '00000000-0000-0000-0000-000000000001', 'tenant.test');
         INSERT INTO mail_domains (name) VALUES ('tenant.test') ON CONFLICT DO NOTHING;
@@ -95,6 +95,16 @@ fn units_lose_their_domain_and_directories_hold_one_of_each() {
         assert_sql(conn, "(SELECT count(*) = 2 FROM email_receivers)");
         assert_sql(conn, "(SELECT count(*) = 1 FROM email_senders)");
         assert_sql(conn, "EXISTS (SELECT FROM email_receivers WHERE id = 20 AND inbound_token_hash = 'keep-token')");
+        // A verification suspension is lifted (liveness is computed later);
+        // an operator disable without one is kept.
+        assert_sql(
+            conn,
+            "EXISTS (SELECT FROM email_receivers WHERE id = 20 AND is_active)",
+        );
+        assert_sql(
+            conn,
+            "EXISTS (SELECT FROM email_receivers WHERE id = 21 AND NOT is_active)",
+        );
         assert_sql(
             conn,
             "EXISTS (SELECT FROM addresses WHERE id = 101 AND sender_id = 30)",

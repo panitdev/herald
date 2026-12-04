@@ -53,11 +53,16 @@ receiver, provisioned on startup from `HERALD_INTERNAL_SECRET`,
 `SYSTEM_RECEIVER_DOMAIN`, and `SYSTEM_DIRECTORY_ID` (default: Surge's default
 directory UUID). Startup requires Surge to report the domain verified for that
 directory; remote service tokens need `domain_read`. Existing receivers are
-suspended on verification failure so their staged mail can still be recovered.
-A directory has at most one receiver and one sender, and they serve the
-directory's single Surge-verified domain; units store no domain. Mail units also
-require configured, passing DNS records; one reconciliation job rechecks
-ownership and mail DNS every three minutes. See `internal-docs/email-units.md`.
+suspended (not live) on verification failure so their staged mail can still be
+recovered. A directory has at most one receiver and one sender, and they serve
+the directory's single Surge-verified domain; units store no domain. Liveness
+is computed, never stored: a receiver is live while `enabled` (the operator's
+switch) and Surge, as cached in `mail_domains`, verifies its directory's
+domain; a sender also needs SPF, DKIM and DMARC to pass. MX is diagnostic only.
+One reconciliation job refreshes the cached Surge status per directory and the
+mail DNS every three minutes and never writes units; a failed Surge read or DNS
+lookup keeps the last result. Mail paths never call Surge. See
+`internal-docs/email-units.md`.
 
 Run locally with:
 

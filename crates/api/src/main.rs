@@ -89,23 +89,25 @@ async fn main() {
         embedded_auth: auth_setup.embedded,
     };
 
+    // One resolver serves every mail DNS check for the life of the process.
+    let dns: Arc<dyn mail_domains::Dns> = Arc::new(mail_domains::SystemDns::new());
     // The deployment-wide receiver must exist before anything replays mail:
     // legacy raw rows and the bundled Cloudflare worker both resolve to it.
     // Fatal like migrations: without it, legacy mail and the bundled worker have
     // no receiver to resolve to and inbound delivery silently stops.
-    let system_receiver = receivers::ensure_system_receiver(&state)
+    let system_receiver = receivers::ensure_system_receiver(&state, dns.as_ref())
         .await
         .expect("failed to provision the system email receiver");
     tracing::info!(
         receiver_id = system_receiver.id,
         directory_id = %system_receiver.directory_id,
-        is_active = system_receiver.is_active,
+        enabled = system_receiver.enabled,
         "system email receiver provisioned"
     );
 
-    // One job checks Surge ownership and mail DNS, retries deferred mail, and
-    // recovers staging for active and suspended receivers alike.
-    tokio::spawn(mail_domains::run(state.clone()));
+    // One job refreshes the cached Surge status and mail DNS, retries deferred
+    // mail, and recovers staging for live and suspended receivers alike.
+    tokio::spawn(mail_domains::run(state.clone(), dns));
 
     let cors_origins = config
         .cors_origins

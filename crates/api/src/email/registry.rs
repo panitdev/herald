@@ -4,12 +4,12 @@ use diesel_async::{AsyncPgConnection, RunQueryDsl};
 
 use super::{build_sender, DynEmailSender, EmailProvider};
 use crate::{
-    directories, domains, error::AppError, models::email_sender::EmailSenderRecord,
+    directories, error::AppError, mail_domains, models::email_sender::EmailSenderRecord,
     schema::email_senders, state::AppState,
 };
 
-/// Load active senders in the caller's directory.
-pub async fn list_available(
+/// The senders of the caller's own directory, live or not.
+pub async fn list_for_user(
     state: &AppState,
     user_id: i64,
 ) -> Result<Vec<EmailSenderRecord>, AppError> {
@@ -17,7 +17,6 @@ pub async fn list_available(
     let directory_id = directories::for_user(&mut conn, user_id).await?;
 
     let rows = email_senders::table
-        .filter(email_senders::is_active.eq(true))
         .filter(email_senders::directory_id.eq(directory_id))
         .order(email_senders::created_at.desc())
         .select(EmailSenderRecord::as_select())
@@ -39,20 +38,21 @@ pub fn build_from_record(
 
 /// Resolve the sender for `user_id` sending from `from_domain`.
 ///
-/// A directory sends only through its own sender, and only from its mail
-/// domain: the one domain Surge reports verified for it. Surge is read live, so
-/// a moved or unverified domain stops sending immediately; whether the sender is
-/// live (outbound DNS) is the reconcile job's `is_active`.
+/// A directory sends only through its own live sender, and only from its mail
+/// domain: the one domain Surge reports verified for it. Both come from the
+/// status the reconcile job caches, never from Surge directly: the plan keeps
+/// Surge off the mail path, so a Surge outage does not stop sending. A domain
+/// Surge stops verifying stops sending at the next reconcile pass (at most
+/// three minutes).
 pub async fn resolve_sender(
     state: &AppState,
     user_id: i64,
     from_domain: Option<&str>,
 ) -> Result<DynEmailSender, AppError> {
-    let directory_id = {
-        let mut conn = state.db.get().await?;
-        directories::for_user(&mut conn, user_id).await?
-    };
-    let Some(domain) = domains::directory_mail_domain(state, directory_id).await? else {
+    let mut conn = state.db.get().await?;
+    let directory_id = directories::for_user(&mut conn, user_id).await?;
+    let Some((domain, checks)) = mail_domains::directory_domain(&mut conn, directory_id).await?
+    else {
         return Err(AppError::BadRequest(
             "this directory has no verified mail domain".into(),
         ));
@@ -63,11 +63,24 @@ pub async fn resolve_sender(
         )));
     }
     // At most one sender per directory (unique `directory_id`).
-    let Some(record) = list_available(state, user_id).await?.into_iter().next() else {
+    let Some(record) = email_senders::table
+        .filter(email_senders::directory_id.eq(directory_id))
+        .filter(email_senders::enabled.eq(true))
+        .select(EmailSenderRecord::as_select())
+        .first(&mut conn)
+        .await
+        .optional()?
+    else {
         return Err(AppError::BadRequest(
             "no active email sender is configured for this directory".into(),
         ));
     };
+    // The rest of `mail_domains::sender_is_live`, checked last for its message.
+    if !checks.outbound() {
+        return Err(AppError::BadRequest(format!(
+            "the SPF, DKIM and DMARC records of `{domain}` do not pass"
+        )));
+    }
     build_from_record(state.http.clone(), &record)
 }
 

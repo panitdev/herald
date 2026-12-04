@@ -25,7 +25,8 @@ pub struct EmailSenderRecord {
     pub config: Value,
     /// Secret provider credentials. Never serialised to clients.
     pub secret: Option<Value>,
-    pub is_active: bool,
+    /// The operator's switch. Liveness is computed: see `crate::mail_domains`.
+    pub enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// The Surge directory that owns this sender.

@@ -183,8 +183,8 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
         .await
         .unwrap();
         for user_id in [1, 2] {
-            let receiver_rows = receivers::list_available(&state, user_id).await.unwrap();
-            let sender_rows = registry::list_available(&state, user_id).await.unwrap();
+            let receiver_rows = receivers::list_for_user(&state, user_id).await.unwrap();
+            let sender_rows = registry::list_for_user(&state, user_id).await.unwrap();
             assert_eq!(receiver_rows.len(), 1);
             assert_eq!(sender_rows.len(), 1);
             assert_eq!(receiver_rows[0].id, user_id);
@@ -211,6 +211,9 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
         }
         // Sending uses only the directory's sender: a binding to another
         // directory's sender is ignored rather than honored.
+        crate::mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
         assert!(
             registry::resolve_sender_for_address(&state, 1, "alice@tenant.test")
                 .await
@@ -299,7 +302,7 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
             json!({"name":"tenant.test", "directory_id": Uuid::new_v4(), "verified_at":"2026-12-01T00:00:00Z"}),
         ] {
             reply.write().await.1 = invalid;
-            let err = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+            let err = receivers::ensure_system_receiver(&state, &TestDns(true))
                 .await
                 .unwrap_err();
             assert!(err.to_string().contains("tenant.test"));
@@ -315,7 +318,7 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
         }
         reply.write().await.0 = StatusCode::FORBIDDEN;
         assert!(matches!(
-            receivers::ensure_system_receiver_with_dns(&state, &TestDns(true)).await,
+            receivers::ensure_system_receiver(&state, &TestDns(true)).await,
             Err(AppError::ServiceUnavailable(_))
         ));
         *reply.write().await = (
@@ -336,11 +339,11 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
             .execute(&mut conn)
             .await
             .unwrap();
-        let first = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+        let first = receivers::ensure_system_receiver(&state, &TestDns(true))
             .await
             .unwrap();
         assert_eq!(first.id, 900);
-        let repeated = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+        let repeated = receivers::ensure_system_receiver(&state, &TestDns(true))
             .await
             .unwrap();
         assert_eq!(first.id, repeated.id);
@@ -376,7 +379,7 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
         let mut rotated = state.clone();
         rotated.config.internal_secret = "rotated-worker-token".into();
         assert_eq!(
-            receivers::ensure_system_receiver_with_dns(&rotated, &TestDns(true))
+            receivers::ensure_system_receiver(&rotated, &TestDns(true))
                 .await
                 .unwrap()
                 .id,
@@ -426,22 +429,69 @@ impl crate::mail_domains::Dns for TestDns {
     }
 }
 
+/// Every record passes except MX, which points elsewhere.
+struct NoMxDns;
+#[async_trait::async_trait]
+impl crate::mail_domains::Dns for NoMxDns {
+    async fn lookup(
+        &self,
+        name: &str,
+        kind: hickory_resolver::proto::rr::RecordType,
+    ) -> Result<Vec<String>, AppError> {
+        if kind == hickory_resolver::proto::rr::RecordType::MX {
+            return Ok(vec!["10 mx.elsewhere.test.".into()]);
+        }
+        TestDns(true).lookup(name, kind).await
+    }
+}
+
+/// Every lookup fails the way a timeout or SERVFAIL does.
+struct BrokenDns;
+#[async_trait::async_trait]
+impl crate::mail_domains::Dns for BrokenDns {
+    async fn lookup(
+        &self,
+        name: &str,
+        _: hickory_resolver::proto::rr::RecordType,
+    ) -> Result<Vec<String>, AppError> {
+        Err(AppError::ServiceUnavailable(format!(
+            "DNS {name}: SERVFAIL"
+        )))
+    }
+}
+
+/// Computed (receiver, sender) liveness of directory unit `id`.
 async fn active(conn: &mut AsyncPgConnection, id: i64) -> (bool, bool) {
-    use crate::schema::email_senders;
+    use crate::{mail_domains, schema::email_senders};
+    let (directory, receiver_enabled) = email_receivers::table
+        .find(id)
+        .select((email_receivers::directory_id, email_receivers::enabled))
+        .first::<(Uuid, bool)>(conn)
+        .await
+        .unwrap();
+    let sender_enabled = email_senders::table
+        .find(id)
+        .select(email_senders::enabled)
+        .first::<bool>(conn)
+        .await
+        .unwrap();
+    let domain = mail_domains::directory_domain(conn, directory)
+        .await
+        .unwrap();
     (
-        email_receivers::table
-            .find(id)
-            .select(email_receivers::is_active)
-            .first::<bool>(conn)
-            .await
-            .unwrap(),
-        email_senders::table
-            .find(id)
-            .select(email_senders::is_active)
-            .first::<bool>(conn)
-            .await
-            .unwrap(),
+        mail_domains::receiver_is_live(receiver_enabled, domain.as_ref()),
+        mail_domains::sender_is_live(sender_enabled, domain.as_ref()),
     )
+}
+
+async fn check_status(conn: &mut AsyncPgConnection) -> (Value, Option<String>) {
+    use crate::schema::mail_domains;
+    mail_domains::table
+        .find("tenant.test")
+        .select((mail_domains::check_status, mail_domains::error))
+        .first(conn)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -470,11 +520,12 @@ async fn units_serve_their_directorys_surge_domain_once_mail_dns_passes() {
             assert!(conn.batch_execute(sql).await.is_err(), "accepted: {sql}");
         }
         let verified = reply.read().await.1.clone();
-        // Verified ownership alone cannot activate mail units.
+        // Verified ownership makes the receiver live whatever the mail DNS
+        // says; the sender also needs its outbound records.
         mail_domains::reconcile(&state, &TestDns(false))
             .await
             .unwrap();
-        assert_eq!(active(&mut conn, 1).await, (false, false));
+        assert_eq!(active(&mut conn, 1).await, (true, false));
         mail_domains::reconcile(&state, &TestDns(true))
             .await
             .unwrap();
@@ -491,7 +542,6 @@ async fn units_serve_their_directorys_surge_domain_once_mail_dns_passes() {
                 StatusCode::OK,
                 json!({"name":"tenant.test","directory_id":DEFAULT_DIRECTORY_ID,"verified_at":null}),
             ),
-            (StatusCode::SERVICE_UNAVAILABLE, json!({})),
         ] {
             *reply.write().await = response;
             mail_domains::reconcile(&state, &TestDns(true))
@@ -504,6 +554,31 @@ async fn units_serve_their_directorys_surge_domain_once_mail_dns_passes() {
                 .unwrap();
             assert_eq!(active(&mut conn, 1).await, (true, true));
         }
+        // A failed Surge read keeps the cached status rather than guessing.
+        for status in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::FORBIDDEN] {
+            *reply.write().await = (status, json!({}));
+            mail_domains::reconcile(&state, &TestDns(true))
+                .await
+                .unwrap();
+            assert_eq!(active(&mut conn, 1).await, (true, true));
+        }
+        // The job never writes units: they stay enabled throughout.
+        use crate::schema::email_senders;
+        assert_eq!(
+            email_receivers::table
+                .filter(email_receivers::enabled.eq(false))
+                .count()
+                .get_result::<i64>(&mut conn)
+                .await
+                .unwrap()
+                + email_senders::table
+                    .filter(email_senders::enabled.eq(false))
+                    .count()
+                    .get_result::<i64>(&mut conn)
+                    .await
+                    .unwrap(),
+            0
+        );
         // Surge moving the domain to another directory moves liveness with it.
         *reply.write().await = (
             StatusCode::OK,
@@ -537,7 +612,7 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
     let (mut state, admin, name, server, reply, _) = scratch().await;
     let worker = Arc::new(MockWorkerClient::new());
     state.workers = Arc::new(Factory(worker.clone()));
-    let receiver = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
+    let receiver = receivers::ensure_system_receiver(&state, &TestDns(true))
         .await
         .unwrap();
     let verified = reply.read().await.1.clone();
@@ -579,12 +654,12 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
         mail_domains::reconcile(&state, &TestDns(true))
             .await
             .unwrap();
-        assert!(
-            receivers::load(&state, receiver.id)
-                .await
-                .unwrap()
-                .is_active
-        );
+        assert!(crate::mail_domains::receiver_live(
+            &mut conn,
+            &receivers::load(&state, receiver.id).await.unwrap()
+        )
+        .await
+        .unwrap());
         assert!(registry::resolve_sender(&state, 1, Some("tenant.test"))
             .await
             .is_err());
@@ -598,12 +673,14 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
             .await
             .unwrap();
         // Restart must still admit recovery when the deployment domain is gone.
-        assert!(
-            !receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
-                .await
-                .unwrap()
-                .is_active
-        );
+        // The receiver stays enabled (the operator's switch) but is not live.
+        let restarted = receivers::ensure_system_receiver(&state, &TestDns(true))
+            .await
+            .unwrap();
+        assert!(restarted.enabled);
+        assert!(!crate::mail_domains::receiver_live(&mut conn, &restarted)
+            .await
+            .unwrap());
         assert!(
             receivers::authenticate(&state, &state.config.internal_secret)
                 .await
@@ -719,7 +796,8 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
 async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
-    let (state, admin, name, server, reply, _) = scratch().await;
+    use crate::mail_domains;
+    let (state, admin, name, server, reply, surge_hits) = scratch().await;
     {
         let mut conn = state.db.get().await.unwrap();
         conn.batch_execute(
@@ -730,12 +808,21 @@ async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
         )
         .await
         .unwrap();
+        // Sending reads only the cached status: it never reaches Surge.
         let send = |from: &'static str| {
             let state = state.clone();
+            let surge_hits = surge_hits.clone();
             async move {
-                registry::resolve_sender_for_address(&state, 1, from)
+                let before = AtomicUsize::load(&surge_hits, Ordering::SeqCst);
+                let result = registry::resolve_sender_for_address(&state, 1, from)
                     .await
-                    .map(|_| ())
+                    .map(|_| ());
+                assert_eq!(
+                    AtomicUsize::load(&surge_hits, Ordering::SeqCst),
+                    before,
+                    "sending called Surge"
+                );
+                result
             }
         };
         let refused = |result: Result<(), AppError>, expected: &str| match result {
@@ -746,14 +833,17 @@ async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
             other => panic!("expected `{expected}`, got {other:?}"),
         };
 
-        // No sender: the directory cannot send, and nothing else stands in.
-        refused(send("alice@tenant.test").await, "no active email sender");
+        // Nothing cached yet: the job has not seen this directory.
+        refused(send("alice@tenant.test").await, "no verified mail domain");
         conn.batch_execute(
             "INSERT INTO email_senders (id, display_name, directory_id, provider, secret) VALUES
             (1, 'sender', '00000000-0000-0000-0000-000000000001', 'resend', '{\"api_key\":\"key\"}');",
         )
         .await
         .unwrap();
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
         assert!(send("alice@tenant.test").await.is_ok());
         assert!(send(" Alice@Tenant.Test ").await.is_ok());
         // From must be on the directory's domain.
@@ -762,20 +852,28 @@ async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
             "only sends from `tenant.test`",
         );
         refused(send("alice").await, "only sends from `tenant.test`");
+        // An operator-disabled sender cannot send, and nothing stands in.
         diesel::update(crate::schema::email_senders::table.find(1))
-            .set(crate::schema::email_senders::is_active.eq(false))
+            .set(crate::schema::email_senders::enabled.eq(false))
             .execute(&mut conn)
             .await
             .unwrap();
         refused(send("alice@tenant.test").await, "no active email sender");
         diesel::update(crate::schema::email_senders::table.find(1))
-            .set(crate::schema::email_senders::is_active.eq(true))
+            .set(crate::schema::email_senders::enabled.eq(true))
             .execute(&mut conn)
             .await
             .unwrap();
+        // Outbound records must pass; MX does not matter.
+        mail_domains::reconcile(&state, &TestDns(false))
+            .await
+            .unwrap();
+        refused(send("alice@tenant.test").await, "do not pass");
+        mail_domains::reconcile(&state, &NoMxDns).await.unwrap();
+        assert!(send("alice@tenant.test").await.is_ok());
 
-        // Surge is read live: the domain stops counting the moment Surge
-        // reports it unverified, owned elsewhere, or the directory unknown.
+        // The domain stops counting once the job sees Surge report it
+        // unverified, owned elsewhere, or the directory unknown.
         let verified = reply.read().await.clone();
         for response in [
             (
@@ -789,17 +887,146 @@ async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
             (StatusCode::NOT_FOUND, json!({})),
         ] {
             *reply.write().await = response;
+            assert!(send("alice@tenant.test").await.is_ok(), "read Surge live");
+            mail_domains::reconcile(&state, &TestDns(true))
+                .await
+                .unwrap();
             refused(send("alice@tenant.test").await, "no verified mail domain");
+            *reply.write().await = verified.clone();
+            mail_domains::reconcile(&state, &TestDns(true))
+                .await
+                .unwrap();
         }
+        // A Surge outage does not stop sending: the cached status stands.
         for status in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::FORBIDDEN] {
             *reply.write().await = (status, json!({}));
-            assert!(matches!(
-                send("alice@tenant.test").await,
-                Err(AppError::ServiceUnavailable(_))
-            ));
+            mail_domains::reconcile(&state, &TestDns(true))
+                .await
+                .unwrap();
+            assert!(send("alice@tenant.test").await.is_ok());
         }
-        *reply.write().await = verified;
-        assert!(send("alice@tenant.test").await.is_ok());
+    }
+    cleanup(state, admin, name, server).await;
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
+async fn operator_disables_survive_reconciliation() {
+    use crate::mail_domains;
+    let (state, admin, name, server, _, _) = scratch().await;
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute(&format!(
+            "INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash, enabled) VALUES
+            (1, 'receiver', '00000000-0000-0000-0000-000000000001', '{}', false);
+            INSERT INTO email_senders (id, display_name, directory_id, provider, enabled) VALUES
+            (1, 'sender', '00000000-0000-0000-0000-000000000001', 'resend', false);",
+            receivers::hash_token("disabled-token"),
+        ))
+        .await
+        .unwrap();
+        // Everything passes, yet the job never turns an operator's switch.
+        for _ in 0..2 {
+            mail_domains::reconcile(&state, &TestDns(true))
+                .await
+                .unwrap();
+            assert_eq!(active(&mut conn, 1).await, (false, false));
+        }
+        assert!(matches!(
+            receivers::authenticate(&state, "disabled-token").await,
+            Err(AppError::Unauthorized(_))
+        ));
+        // The bootstrap leaves it alone too.
+        let mut system = state.clone();
+        system.config.internal_secret = "disabled-token".into();
+        assert!(
+            !receivers::ensure_system_receiver(&system, &TestDns(true))
+                .await
+                .unwrap()
+                .enabled
+        );
+        assert_eq!(active(&mut conn, 1).await, (false, false));
+        // Re-enabling is the operator's act, and takes effect without the job.
+        conn.batch_execute(
+            "UPDATE email_receivers SET enabled = true; UPDATE email_senders SET enabled = true;",
+        )
+        .await
+        .unwrap();
+        assert_eq!(active(&mut conn, 1).await, (true, true));
+        assert_eq!(
+            receivers::authenticate(&state, "disabled-token")
+                .await
+                .unwrap()
+                .id,
+            1
+        );
+    }
+    cleanup(state, admin, name, server).await;
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
+async fn mx_is_reported_and_dns_failures_keep_the_last_result() {
+    use crate::mail_domains;
+    let (state, admin, name, server, _, _) = scratch().await;
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute(&format!(
+            "INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash) VALUES
+            (1, 'receiver', '00000000-0000-0000-0000-000000000001', '{}');
+            INSERT INTO email_senders (id, display_name, directory_id, provider) VALUES
+            (1, 'sender', '00000000-0000-0000-0000-000000000001', 'resend');",
+            receivers::hash_token("receiver-token"),
+        ))
+        .await
+        .unwrap();
+        // A failing MX is recorded but leaves the receiver live.
+        mail_domains::reconcile(&state, &NoMxDns).await.unwrap();
+        assert_eq!(active(&mut conn, 1).await, (true, true));
+        let (status, error) = check_status(&mut conn).await;
+        assert_eq!(
+            status,
+            json!({"mx": false, "spf": true, "dkim": true, "dmarc": true})
+        );
+        assert_eq!(error, None);
+        assert!(receivers::authenticate(&state, "receiver-token")
+            .await
+            .is_ok());
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
+        let checked_at = |conn: &mut AsyncPgConnection| {
+            use crate::schema::mail_domains;
+            mail_domains::table
+                .find("tenant.test")
+                .select(mail_domains::checked_at)
+                .first::<Option<chrono::DateTime<chrono::Utc>>>(conn)
+        };
+        let passed_at = checked_at(&mut conn).await.unwrap();
+        assert!(passed_at.is_some());
+        // Timeouts and SERVFAIL keep the last result and when it was taken;
+        // only the error is recorded.
+        mail_domains::reconcile(&state, &BrokenDns).await.unwrap();
+        let (status, error) = check_status(&mut conn).await;
+        assert_eq!(
+            status,
+            json!({"mx": true, "spf": true, "dkim": true, "dmarc": true})
+        );
+        assert!(error.is_some_and(|e| e.contains("SERVFAIL")));
+        assert_eq!(checked_at(&mut conn).await.unwrap(), passed_at);
+        assert_eq!(active(&mut conn, 1).await, (true, true));
+        // A real answer replaces it and clears the error.
+        mail_domains::reconcile(&state, &TestDns(false))
+            .await
+            .unwrap();
+        assert_eq!(
+            check_status(&mut conn).await,
+            (
+                json!({"mx": false, "spf": false, "dkim": false, "dmarc": false}),
+                None
+            )
+        );
+        assert_eq!(active(&mut conn, 1).await, (true, false));
     }
     cleanup(state, admin, name, server).await;
 }
@@ -822,10 +1049,16 @@ async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
         INSERT INTO users (id, identity_id, directory_id, address_id) VALUES
             (1, '00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000001', 1),
             (2, '00000000-0000-0000-0000-000000000022', '00000000-0000-0000-0000-000000000002', 2);
-        INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash, is_active) VALUES
+        INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash, enabled) VALUES
             (1, 'one', '00000000-0000-0000-0000-000000000001', '{}', true),
             (2, 'two', '00000000-0000-0000-0000-000000000002', '{}', true),
-            (3, 'off', '00000000-0000-0000-0000-000000000003', '{}', false);",
+            (3, 'off', '00000000-0000-0000-0000-000000000003', '{}', false);
+        -- The Surge status the reconcile job caches: each directory's one
+        -- verified domain. Routing ignores it beyond liveness.
+        UPDATE mail_domains SET directory_id = '00000000-0000-0000-0000-000000000001'
+            WHERE name = 'tenant.test';
+        INSERT INTO mail_domains (name, directory_id) VALUES
+            ('other.test', '00000000-0000-0000-0000-000000000002');",
         receivers::hash_token("token-one"),
         receivers::hash_token("token-two"),
         receivers::hash_token("token-off"),

@@ -3,6 +3,7 @@ use crate::{
     auth::AuthUser,
     email::{registry, EmailAddress, OutboundEmail},
     error::{ApiResult, AppError},
+    mail_domains,
     models::email_sender::EmailSenderRecord,
     state::AppState,
 };
@@ -22,7 +23,13 @@ pub struct EmailSenderResponse {
     access: String,
     /// Whether a secret credential is stored (the secret itself is never returned).
     has_secret: bool,
+    /// The operator's switch.
+    enabled: bool,
+    /// Live: enabled, Surge (as last checked) verifies the directory's domain,
+    /// and its SPF, DKIM and DMARC records pass.
     is_active: bool,
+    /// The directory's mail domain as last checked with Surge.
+    mail_domain: Option<String>,
     created_at: String,
 }
 
@@ -30,8 +37,14 @@ pub async fn list_email_senders(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<Vec<EmailSenderResponse>>> {
-    let records = registry::list_available(&state, user.id).await?;
-    Ok(Json(records.iter().map(sender_response).collect()))
+    let records = registry::list_for_user(&state, user.id).await?;
+    let mut conn = state.db.get().await?;
+    let mut response = Vec::with_capacity(records.len());
+    for record in &records {
+        let domain = mail_domains::directory_domain(&mut conn, record.directory_id).await?;
+        response.push(sender_response(record, domain));
+    }
+    Ok(Json(response))
 }
 
 #[derive(Deserialize)]
@@ -118,7 +131,10 @@ fn looks_like_email(value: &str) -> bool {
     }
 }
 
-fn sender_response(record: &EmailSenderRecord) -> EmailSenderResponse {
+fn sender_response(
+    record: &EmailSenderRecord,
+    domain: Option<(String, mail_domains::Checks)>,
+) -> EmailSenderResponse {
     EmailSenderResponse {
         id: record.id.to_string(),
         provider: record.provider.clone(),
@@ -127,7 +143,9 @@ fn sender_response(record: &EmailSenderRecord) -> EmailSenderResponse {
         from_address: record.from_address.clone(),
         access: "member".to_owned(),
         has_secret: record.secret.is_some(),
-        is_active: record.is_active,
+        enabled: record.enabled,
+        is_active: mail_domains::sender_is_live(record.enabled, domain.as_ref()),
+        mail_domain: domain.map(|(name, _)| name),
         created_at: record.created_at.to_rfc3339(),
     }
 }

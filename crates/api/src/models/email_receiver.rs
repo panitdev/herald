@@ -25,7 +25,8 @@ pub struct EmailReceiverRecord {
     pub secret: Option<Value>,
     pub inbound_token_hash: String,
     pub inbound_token_hint: String,
-    pub is_active: bool,
+    /// The operator's switch. Liveness is computed: see `crate::mail_domains`.
+    pub enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// The Surge directory that owns this receiver.

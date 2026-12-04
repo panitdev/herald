@@ -19,24 +19,28 @@ pub fn hash_token(token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Resolve the receiver a bearer token belongs to. Lookup is by digest, so the
-/// plaintext never has to be compared against stored data.
+/// Resolve the live receiver a bearer token belongs to. Lookup is by digest,
+/// so the plaintext never has to be compared against stored data.
 ///
 /// This is the whole of inbound routing: token -> receiver -> the receiver's
 /// directory, whose addresses are the only delivery targets. It reads only
-/// Herald's database; no domain lookup and no Surge call.
+/// Herald's database (liveness uses the cached Surge status); no domain lookup
+/// and no Surge call.
 pub async fn authenticate(state: &AppState, token: &str) -> Result<EmailReceiverRecord, AppError> {
     let mut conn = state.db.get().await?;
     let receiver = email_receivers::table
         .filter(email_receivers::inbound_token_hash.eq(hash_token(token)))
-        .filter(email_receivers::is_active.eq(true))
         .select(EmailReceiverRecord::as_select())
         .first(&mut conn)
         .await
         .optional()
         .map_err(|err| AppError::db(err, "receivers.authenticate.lookup"))?;
-
-    receiver.ok_or_else(|| AppError::Unauthorized("invalid receiver token".into()))
+    match receiver {
+        Some(receiver) if crate::mail_domains::receiver_live(&mut conn, &receiver).await? => {
+            Ok(receiver)
+        }
+        _ => Err(AppError::Unauthorized("invalid receiver token".into())),
+    }
 }
 
 pub async fn load(state: &AppState, receiver_id: i64) -> Result<EmailReceiverRecord, AppError> {
@@ -78,21 +82,20 @@ pub fn is_system(state: &AppState, receiver: &EmailReceiverRecord) -> bool {
         && receiver.inbound_token_hash == hash_token(&state.config.internal_secret)
 }
 
-/// Only active receivers in the caller's own directory are usable.
-pub async fn list_available(
+/// The receivers of the caller's own directory, live or not.
+pub async fn list_for_user(
     state: &AppState,
     user_id: i64,
 ) -> Result<Vec<EmailReceiverRecord>, AppError> {
     let mut conn = state.db.get().await?;
     let directory_id = directories::for_user(&mut conn, user_id).await?;
     email_receivers::table
-        .filter(email_receivers::is_active.eq(true))
         .filter(email_receivers::directory_id.eq(directory_id))
         .order(email_receivers::created_at.asc())
         .select(EmailReceiverRecord::as_select())
         .load(&mut conn)
         .await
-        .map_err(|err| AppError::db(err, "receivers.list_available"))
+        .map_err(|err| AppError::db(err, "receivers.list_for_user"))
 }
 
 /// Build a staging client for a receiver, when it exposes a staging endpoint.
@@ -114,40 +117,41 @@ pub fn worker_client(
 /// this change: its `HERALD_INTERNAL_SECRET` stays a valid inbound token, now
 /// as the receiver's credential. The receiver serves the directory's single
 /// Surge domain, so it stores no domain of its own.
-pub async fn ensure_system_receiver(state: &AppState) -> Result<EmailReceiverRecord, AppError> {
-    ensure_system_receiver_with_dns(state, &crate::mail_domains::SystemDns).await
-}
-
-pub async fn ensure_system_receiver_with_dns(
+///
+/// Bootstrap never writes `enabled` on an existing receiver: that is the
+/// operator's switch. It records what Surge reports in the cache that liveness
+/// is computed from, so a revoked domain leaves the receiver not live while its
+/// staged mail can still be recovered.
+pub async fn ensure_system_receiver(
     state: &AppState,
     dns: &dyn crate::mail_domains::Dns,
 ) -> Result<EmailReceiverRecord, AppError> {
     let directory_id = state.config.system_directory_id;
-    if let Err(error) =
-        crate::domains::require_verified(state, &state.config.system_receiver_domain, directory_id)
-            .await
-    {
-        // A revoked deployment domain must not prevent recovery of its already
-        // staged mail after a restart. A new, unverified unit is still refused.
-        let mut conn = state.db.get().await?;
-        if let Some(existing) = directory_receiver(&mut conn, directory_id).await? {
-            return diesel::update(email_receivers::table.find(existing.id))
-                .set(email_receivers::is_active.eq(false))
-                .returning(EmailReceiverRecord::as_returning())
-                .get_result(&mut conn)
-                .await
-                .map_err(|err| AppError::db(err, "receivers.suspend_system_receiver"));
-        }
-        return Err(error);
-    }
-    let checks =
-        crate::mail_domains::refresh(state, &state.config.system_receiver_domain, dns).await?;
+    let domain = &state.config.system_receiver_domain;
     let mut conn = state.db.get().await?;
     diesel::sql_query("INSERT INTO directories (id) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind::<diesel::sql_types::Uuid, _>(directory_id)
         .execute(&mut conn)
         .await
         .map_err(|err| AppError::db(err, "receivers.ensure_system_receiver.directory"))?;
+    drop(conn);
+    if let Err(error) = crate::domains::require_verified(state, domain, directory_id).await {
+        // Surge refused the domain: it stops counting as verified. A failed
+        // read keeps the cached status, as the reconcile job does.
+        if matches!(error, AppError::Forbidden(_)) {
+            crate::mail_domains::release(state, domain, directory_id).await?;
+        }
+        // A revoked deployment domain must not prevent recovery of its already
+        // staged mail after a restart. A new, unverified unit is still refused.
+        let mut conn = state.db.get().await?;
+        return match directory_receiver(&mut conn, directory_id).await? {
+            Some(existing) => Ok(existing),
+            None => Err(error),
+        };
+    }
+    crate::mail_domains::record_surge_status(state, directory_id, Some(domain)).await?;
+    crate::mail_domains::refresh(state, domain, dns).await?;
+    let mut conn = state.db.get().await?;
 
     let config = json!({ "worker_url": state.config.worker_url });
     let secret = json!({ "worker_token": state.config.internal_secret });
@@ -172,7 +176,6 @@ pub async fn ensure_system_receiver_with_dns(
                 email_receivers::secret.eq(Some(&secret)),
                 email_receivers::inbound_token_hash.eq(&token_hash),
                 email_receivers::inbound_token_hint.eq(&token_hint),
-                email_receivers::is_active.eq(checks.inbound),
                 email_receivers::updated_at.eq(chrono::Utc::now()),
             ))
             .returning(EmailReceiverRecord::as_returning())
@@ -190,7 +193,7 @@ pub async fn ensure_system_receiver_with_dns(
                 inbound_token_hint: &token_hint,
             };
             diesel::insert_into(email_receivers::table)
-                .values((&new_receiver, email_receivers::is_active.eq(checks.inbound)))
+                .values(&new_receiver)
                 .returning(EmailReceiverRecord::as_returning())
                 .get_result(&mut conn)
                 .await

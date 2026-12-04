@@ -1171,7 +1171,14 @@ export interface EmailReceiver {
   tokenHint: string
   isSystem: boolean
   access: UnitAccess
+  /** The operator's switch. */
+  enabled: boolean
+  /** Live: enabled and Surge (as last checked) verifies the directory's domain. */
   isActive: boolean
+  /** The directory's mail domain as last checked with Surge. */
+  mailDomain: string | null
+  /** Whether the domain's MX record passes. Reported only; never gates inbound. */
+  mxPassing: boolean
   createdAt: string
 }
 
@@ -1186,7 +1193,12 @@ export interface EmailSender {
   isSystem: boolean
   access: UnitAccess
   hasSecret: boolean
+  /** The operator's switch. */
+  enabled: boolean
+  /** Live: enabled, the domain is verified, and SPF, DKIM and DMARC pass. */
   isActive: boolean
+  /** The directory's mail domain as last checked with Surge. */
+  mailDomain: string | null
   createdAt: string
 }
 

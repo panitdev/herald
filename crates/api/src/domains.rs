@@ -1,4 +1,5 @@
-//! Surge is the authority for verified domain ownership; never consulted on delivery.
+//! Surge is the authority for verified domain ownership. Only the bootstrap and
+//! the reconcile job read it; mail paths use the cache in `mail_domains`.
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -31,13 +32,6 @@ pub async fn require_verified(
     directory_id: Uuid,
 ) -> Result<(), AppError> {
     verify(&fetch(state, name).await?, name, directory_id)
-}
-
-/// The directory Surge reports as the verified owner of `name`.
-pub async fn verified_owner(state: &AppState, name: &str) -> Result<Uuid, AppError> {
-    let domain = fetch(state, name).await?;
-    verify(&domain, name, domain.directory_id)?;
-    Ok(domain.directory_id)
 }
 
 async fn fetch(state: &AppState, name: &str) -> Result<Domain, AppError> {

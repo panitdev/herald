@@ -10,8 +10,6 @@ export function WorkspaceReceiversPage() {
   const { user } = useAuth()
   const { data: receivers = [], isPending, isError } = useQuery(emailReceiversQuery(user?.directoryId))
   const scoped = receivers.filter((receiver) => receiver.directoryId === user?.directoryId)
-  // A unit serves its directory's single domain, the one in the user's address.
-  const domain = user?.address.split("@")[1]
   return (
     <WorkspacePage title={t("workspace.receivers.title")} description={t("workspace.receivers.description")}>
       <WorkspaceSection>
@@ -23,7 +21,7 @@ export function WorkspaceReceiversPage() {
                 {receiver.isSystem && <Badge variant="secondary">{t("workspace.common.system")}</Badge>}
                 {!receiver.isActive && <Badge variant="outline">{t("workspace.common.inactive")}</Badge>}
               </div>
-              <p className="text-xs text-muted-foreground">{domain ?? t("workspace.receivers.noDomain")}</p>
+              <p className="text-xs text-muted-foreground">{receiver.mailDomain ?? t("workspace.receivers.noDomain")}</p>
             </li>)}
           </ul>
         )}

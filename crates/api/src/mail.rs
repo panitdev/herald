@@ -402,11 +402,16 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
         return Ok(());
     }
 
-    // Recovery still persists mail for a suspended receiver. Leave it pending
+    // Recovery still persists mail for a receiver that is not live (disabled,
+    // or its domain not verified as last cached from Surge). Leave it pending
     // and keep the R2 copy until the unit is eligible to deliver again.
-    if !receiver.is_active {
+    let live = {
+        let mut conn = state.db.get().await?;
+        crate::mail_domains::receiver_live(&mut conn, &receiver).await?
+    };
+    if !live {
         return Err(AppError::ServiceUnavailable(
-            "receiver is disabled; mail retained for retry".into(),
+            "receiver is not live; mail retained for retry".into(),
         ));
     }
 
