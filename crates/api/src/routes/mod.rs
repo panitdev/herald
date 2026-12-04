@@ -9,22 +9,21 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use bytes::Bytes;
 use diesel::{ExpressionMethods, QueryDsl, SelectableHelper};
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    addresses::{ensure_user_address, find_address, user_has_address},
-    email::registry,
-    receivers,
+    addresses::user_has_address,
     auth::{extract_token, AuthUser},
+    email::registry,
     error::{ApiResult, AppError},
     models::{
         address::Address,
-        sync_event::NewSyncEvent,
         user::{UpdateUserProfile, User},
     },
-    schema::{addresses, sync_events, user_addresses, users::dsl::users},
+    receivers,
+    schema::{addresses, users::dsl::users},
     state::AppState,
 };
 
@@ -38,23 +37,19 @@ pub mod mail;
 pub mod objects;
 pub mod sync;
 pub mod units;
-pub mod workspaces;
-
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/health", get(|| async { Json(json!({ "ok": true })) }))
         .route("/api/me", get(me).patch(update_me))
         .route("/api/logout", post(logout))
-        .route("/api/me/addresses", post(create_address))
-        .route("/api/me/addresses/{id}/units", axum::routing::patch(bind_address_units))
+        .route(
+            "/api/me/addresses/{id}/units",
+            axum::routing::patch(bind_address_units),
+        )
         .route("/api/me/avatar", get(me_avatar))
         .route(
             "/api/me/email-senders",
-            get(email_senders::list_email_senders).post(email_senders::create_email_sender),
-        )
-        .route(
-            "/api/me/email-senders/{id}",
-            axum::routing::delete(email_senders::delete_email_sender),
+            get(email_senders::list_email_senders),
         )
         .route(
             "/api/me/email-senders/test",
@@ -63,35 +58,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/mail/send", post(mail::send_mail))
         .route(
             "/api/me/email-receivers",
-            get(email_receivers::list_email_receivers)
-                .post(email_receivers::create_email_receiver),
-        )
-        .route(
-            "/api/me/email-receivers/{id}",
-            axum::routing::patch(email_receivers::update_email_receiver)
-                .delete(email_receivers::delete_email_receiver),
-        )
-        .route(
-            "/api/me/email-receivers/{id}/token",
-            post(email_receivers::rotate_email_receiver_token),
-        )
-        // Units are shared through their workspace, so membership is edited in
-        // exactly one place regardless of which kind of unit it governs.
-        .route(
-            "/api/me/workspaces",
-            get(workspaces::list_workspaces).post(workspaces::create_workspace),
-        )
-        .route(
-            "/api/me/workspaces/{id}",
-            axum::routing::delete(workspaces::delete_workspace),
-        )
-        .route(
-            "/api/me/workspaces/{id}/members",
-            get(workspaces::list_workspace_members).post(workspaces::add_workspace_member),
-        )
-        .route(
-            "/api/me/workspaces/{id}/members/{user_id}",
-            axum::routing::delete(workspaces::remove_workspace_member),
+            get(email_receivers::list_email_receivers),
         )
         .route(
             "/chat/conversations",
@@ -137,10 +104,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
         state.config.surge_cookie_domain
     );
 
-    (
-        StatusCode::NO_CONTENT,
-        [(header::SET_COOKIE, clear_cookie)],
-    )
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear_cookie)])
 }
 
 async fn realtime_socket(
@@ -174,21 +138,10 @@ struct AddressResponse {
     sender_id: Option<String>,
 }
 
-#[derive(Serialize)]
-struct CreateAddressResponse {
-    address: AddressResponse,
-    addresses: Vec<AddressResponse>,
-}
-
 #[derive(Deserialize)]
 struct UpdateMeRequest {
     display_name: Option<String>,
     avatar_url: Option<Option<String>>,
-}
-
-#[derive(Deserialize)]
-struct CreateAddressRequest {
-    address: String,
 }
 
 /// Distinguishing "bind to nothing" (`null`) from "leave alone" (absent) needs
@@ -300,80 +253,6 @@ async fn update_me(
     Ok(Json(me_response(&updated, addresses)))
 }
 
-/// Claim an address.
-///
-/// With user-registered receivers, claiming is an authority question: an
-/// address may only be claimed under a domain whose receiver the caller is a
-/// member of. Account address allocation is owned by Surge.
-async fn create_address(
-    State(state): State<AppState>,
-    AuthUser(user): AuthUser,
-    Json(input): Json<CreateAddressRequest>,
-) -> ApiResult<Json<CreateAddressResponse>> {
-    let normalized = normalize_address_input(&input.address)?;
-    let mut conn = state.db.get().await?;
-
-    let (_, domain) = normalized
-        .split_once('@')
-        .ok_or_else(|| AppError::BadRequest("address must be a valid email address".into()))?;
-    let receiver = receivers::find_for_domain(&mut conn, domain)
-        .await?
-        .ok_or_else(|| {
-            AppError::BadRequest(format!("no email receiver is registered for `{domain}`"))
-        })?;
-    receivers::require_member(&mut conn, &receiver, user.id).await?;
-
-    let (created, addresses) = conn
-        .transaction::<_, AppError, _>(|conn| {
-            let state = state.clone();
-            let normalized = normalized.clone();
-            Box::pin(async move {
-                if let Some(existing) = find_address(conn, &normalized).await? {
-                    if !user_has_address(conn, user.id, existing.id).await? {
-                        return Err(AppError::BadRequest("address is already registered".into()));
-                    }
-                }
-
-                let ensured = ensure_user_address(conn, &state.ids, user.id, &normalized).await?;
-                let event_mailboxes = if ensured.granted {
-                    &ensured.mailboxes.all
-                } else {
-                    &ensured.mailboxes.created
-                };
-                let events: Vec<NewSyncEvent> = event_mailboxes
-                    .iter()
-                    .map(|mailbox| NewSyncEvent {
-                        id: state.next_id(),
-                        user_id: user.id,
-                        object_type: "mailbox".to_owned(),
-                        object_id: mailbox.id,
-                        op: "upsert".to_owned(),
-                        data_json: Some(json!(mailbox)),
-                    })
-                    .collect();
-
-                if !events.is_empty() {
-                    diesel::insert_into(sync_events::table)
-                        .values(&events)
-                        .execute(conn)
-                        .await?;
-                }
-
-                let addresses = load_user_addresses_with_conn(conn, user.id).await?;
-                Ok((ensured.address, addresses))
-            })
-        })
-        .await?;
-
-    Ok(Json(CreateAddressResponse {
-        address: address_response(&created),
-        addresses: addresses
-            .into_iter()
-            .map(|address| address_response(&address))
-            .collect(),
-    }))
-}
-
 /// Bind (or unbind) the receiver and sender units of one of the caller's
 /// addresses. An address has exactly one of each; passing `null` clears the
 /// binding, omitting a field leaves it untouched.
@@ -407,7 +286,8 @@ async fn bind_address_units(
 
         // A domain-pinned receiver will never be routed mail for another
         // domain, so binding it there would only look like it works.
-        if let (Some(pinned), Some(domain)) = (receiver.mail_domain.as_deref(), address_domain.as_deref())
+        if let (Some(pinned), Some(domain)) =
+            (receiver.mail_domain.as_deref(), address_domain.as_deref())
         {
             if !pinned.eq_ignore_ascii_case(domain) {
                 return Err(AppError::BadRequest(format!(
@@ -424,7 +304,8 @@ async fn bind_address_units(
         let sender = registry::load_with_conn(&mut conn, id).await?;
         registry::require_member(&mut conn, &sender, user.id).await?;
 
-        if let (Some(pinned), Some(domain)) = (sender.mail_domain.as_deref(), address_domain.as_deref())
+        if let (Some(pinned), Some(domain)) =
+            (sender.mail_domain.as_deref(), address_domain.as_deref())
         {
             if !pinned.eq_ignore_ascii_case(domain) {
                 return Err(AppError::BadRequest(format!(
@@ -482,9 +363,9 @@ async fn load_user_addresses_with_conn(
     conn: &mut diesel_async::AsyncPgConnection,
     user_id: i64,
 ) -> Result<Vec<Address>, AppError> {
-    let address_ids = user_addresses::table
-        .filter(user_addresses::user_id.eq(user_id))
-        .select(user_addresses::address_id);
+    let address_ids = crate::schema::users::table
+        .filter(crate::schema::users::id.eq(user_id))
+        .select(crate::schema::users::address_id);
 
     let rows = addresses::table
         .filter(addresses::id.eq_any(address_ids))
@@ -504,51 +385,6 @@ fn address_response(address: &Address) -> AddressResponse {
         receiver_id: address.receiver_id.map(|id| id.to_string()),
         sender_id: address.sender_id.map(|id| id.to_string()),
     }
-}
-
-/// Require a complete address; only Surge may allocate account addresses.
-fn normalize_address_input(value: &str) -> Result<String, AppError> {
-    let trimmed = value.trim().to_lowercase();
-    if trimmed.is_empty() {
-        return Err(AppError::BadRequest("address is required".into()));
-    }
-
-    let normalized = trimmed;
-
-    let Some((local, domain)) = normalized.split_once('@') else {
-        return Err(AppError::BadRequest(
-            "address must be a valid email address".into(),
-        ));
-    };
-
-    if local.is_empty() || local.len() > 64 {
-        return Err(AppError::BadRequest(
-            "address local part must be between 1 and 64 characters".into(),
-        ));
-    }
-
-    let domain_valid = domain.contains('.')
-        && !domain.starts_with('.')
-        && !domain.ends_with('.')
-        && domain
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
-    if !domain_valid {
-        return Err(AppError::BadRequest(
-            "address must have a valid domain".into(),
-        ));
-    }
-
-    if !local
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
-    {
-        return Err(AppError::BadRequest(
-            "address can only contain letters, numbers, dots, underscores, and hyphens".into(),
-        ));
-    }
-
-    Ok(normalized)
 }
 
 fn validate_display_name(value: &str) -> Result<(), AppError> {
@@ -609,15 +445,4 @@ fn validate_avatar_bytes(bytes: &Bytes) -> Result<(), AppError> {
         return Err(AppError::BadRequest("avatar_url is too large".into()));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod address_input_tests {
-    use super::normalize_address_input;
-
-    #[test]
-    fn addresses_must_be_complete_instead_of_using_a_deployment_domain() {
-        assert!(normalize_address_input("alice").is_err());
-        assert_eq!(normalize_address_input(" Alice@Tenant.Test ").unwrap(), "alice@tenant.test");
-    }
 }

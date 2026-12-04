@@ -1,9 +1,9 @@
 pub mod address;
 pub mod attachment;
-pub mod drop;
 pub mod chat_message;
 pub mod conversation;
 pub mod conversation_participant;
+pub mod drop;
 pub mod email_receiver;
 pub mod email_sender;
 pub mod mailbox;
@@ -13,5 +13,3 @@ pub mod message_recipient;
 pub mod raw_inbound_mail;
 pub mod sync_event;
 pub mod user;
-pub mod user_address;
-pub mod workspace;

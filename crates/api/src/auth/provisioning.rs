@@ -1,6 +1,4 @@
-//! Session provisioning against the Watershed schema. These queries deliberately
-//! name the cutover columns: the remaining workspace-era queries are replaced by
-//! the directory-ownership task.
+//! Session provisioning against the directory-owned schema.
 use chrono::{DateTime, Utc};
 use diesel::{
     sql_query,
@@ -23,6 +21,8 @@ struct StoredUser {
     directory_id: Uuid,
     #[diesel(sql_type = SqlUuid)]
     surge_address_id: Uuid,
+    #[diesel(sql_type = BigInt)]
+    address_id: i64,
     #[diesel(sql_type = Text)]
     address: String,
     #[diesel(sql_type = Text)]
@@ -41,7 +41,8 @@ struct AddressId {
     id: i64,
 }
 
-const LOOKUP_USER: &str = "SELECT u.id, u.identity_id, u.directory_id, a.surge_address_id,
+const LOOKUP_USER: &str =
+    "SELECT u.id, u.identity_id, u.directory_id, u.address_id, a.surge_address_id,
     a.address, u.display_name, u.avatar_url, u.created_at, u.updated_at
     FROM users u JOIN addresses a ON a.id = u.address_id WHERE u.identity_id = $1";
 
@@ -69,11 +70,13 @@ fn verify(user: StoredUser, session: &SurgeIdentity) -> Result<User, AppError> {
             "session address does not match provisioned user".into(),
         ));
     }
-    // The workspace-era response model still exposes these two fields. Neither
+    // The response model exposes these two fields. Neither
     // is persisted in users after cutover; use the verified session and address.
     Ok(User {
         id: user.id,
         identity_id: user.identity_id,
+        directory_id: user.directory_id,
+        address_id: user.address_id,
         username: session.username.clone(),
         address: user.address,
         display_name: user.display_name,

@@ -1,25 +1,10 @@
-//! Inbound email receivers as registrable units.
-//!
-//! A receiver is "something that hands herald raw RFC 822 messages": today a
-//! Cloudflare Workers Email handler, tomorrow anything else that can POST
-//! `/internal/mail/inbound`. Each one authenticates with its own bearer token
-//! (stored hashed) and may only deliver to addresses bound to it — see
-//! [`crate::mail::try_process`]. That containment is what makes it safe to let
-//! end users register receivers for their own domains.
-//!
-//! Two access axes exist and must not be conflated:
-//!   * `user_addresses` — who receives the mail delivered to an address.
-//!   * the receiver's workspace — who may administer it and bind addresses to
-//!     it. See [`crate::workspaces`], which owns that question for both kinds
-//!     of unit.
-
+//! Directory-owned inbound email receivers.
 use diesel::{
-    ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper, TextExpressionMethods,
+    BoolExpressionMethods, ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper, TextExpressionMethods,
 };
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use uuid::Uuid;
 
 use crate::{
     error::AppError,
@@ -27,31 +12,8 @@ use crate::{
     schema::{addresses, email_receivers},
     state::AppState,
     worker_client::{InboundWorkerClient, WorkerEndpoint},
-    workspaces::{self, Access},
+    directories,
 };
-
-/// A freshly minted inbound credential. The plaintext exists only here — the
-/// caller must return it to the registrant, because only the hash is stored.
-pub struct MintedToken {
-    pub plaintext: String,
-    pub hash: String,
-    pub hint: String,
-}
-
-pub fn mint_token() -> MintedToken {
-    let plaintext = format!(
-        "hrcv_{}{}",
-        Uuid::new_v4().simple(),
-        Uuid::new_v4().simple()
-    );
-    let hash = hash_token(&plaintext);
-    let hint = plaintext[plaintext.len() - 6..].to_owned();
-    MintedToken {
-        plaintext,
-        hash,
-        hint,
-    }
-}
 
 pub fn hash_token(token: &str) -> String {
     let mut hasher = Sha256::new();
@@ -97,104 +59,34 @@ pub async fn load_with_conn(
         .ok_or(AppError::NotFound)
 }
 
-/// The deployment-wide receiver: the one every address falls back to and the
-/// one the bundled Cloudflare worker authenticates as. It is whichever receiver
-/// lives in the system workspace.
-pub async fn system_receiver(
-    conn: &mut AsyncPgConnection,
-) -> Result<Option<EmailReceiverRecord>, AppError> {
-    let workspace = workspaces::system_workspace(conn).await?;
-
-    let record = email_receivers::table
-        .filter(email_receivers::workspace_id.eq(workspace.id))
-        .order(email_receivers::created_at.asc())
-        .select(EmailReceiverRecord::as_select())
-        .first(conn)
-        .await
-        .optional()
-        .map_err(|err| AppError::db(err, "receivers.system_receiver.lookup"))?;
-    Ok(record)
+/// Resolve the deployment receiver by its configured credential and directory.
+/// Other units in the same directory never gain the unbound-address fallback.
+pub async fn system_receiver(conn: &mut AsyncPgConnection, state: &AppState) -> Result<Option<EmailReceiverRecord>, AppError> {
+    email_receivers::table
+        .filter(email_receivers::directory_id.eq(state.config.system_directory_id))
+        .filter(email_receivers::inbound_token_hash.eq(hash_token(&state.config.internal_secret)))
+        .select(EmailReceiverRecord::as_select()).first(conn).await.optional()
+        .map_err(|err| AppError::db(err, "receivers.system_receiver.lookup"))
 }
 
-/// Whether `receiver` is the deployment's own — the only one allowed to deliver
-/// into addresses that are not bound to anything yet.
-pub async fn is_system(
-    conn: &mut AsyncPgConnection,
-    receiver: &EmailReceiverRecord,
-) -> Result<bool, AppError> {
-    Ok(workspaces::load(conn, receiver.workspace_id)
-        .await?
-        .is_system())
+pub fn is_system(state: &AppState, receiver: &EmailReceiverRecord) -> bool {
+    receiver.directory_id == state.config.system_directory_id
+        && receiver.inbound_token_hash == hash_token(&state.config.internal_secret)
+        && receiver.mail_domain.as_deref().is_some_and(|domain| domain.eq_ignore_ascii_case(&state.config.system_receiver_domain))
 }
 
-/// Every receiver a user may bind addresses to: whatever lives in a workspace
-/// they can reach.
-pub async fn list_available(
-    state: &AppState,
-    user_id: i64,
-) -> Result<Vec<EmailReceiverRecord>, AppError> {
+/// Only active receivers in the caller's own directory are usable.
+pub async fn list_available(state: &AppState, user_id: i64) -> Result<Vec<EmailReceiverRecord>, AppError> {
     let mut conn = state.db.get().await?;
-    let workspace_ids = workspaces::accessible_ids(&mut conn, user_id).await?;
-
-    let rows = email_receivers::table
-        .filter(email_receivers::is_active.eq(true))
-        .filter(email_receivers::workspace_id.eq_any(workspace_ids))
-        .order(email_receivers::created_at.asc())
-        .select(EmailReceiverRecord::as_select())
-        .load(&mut conn)
-        .await
-        .map_err(|err| AppError::db(err, "receivers.list_available.load"))?;
-    Ok(rows)
+    let directory_id = directories::for_user(&mut conn, user_id).await?;
+    email_receivers::table.filter(email_receivers::is_active.eq(true))
+        .filter(email_receivers::directory_id.eq(directory_id))
+        .order(email_receivers::created_at.asc()).select(EmailReceiverRecord::as_select())
+        .load(&mut conn).await.map_err(|err| AppError::db(err, "receivers.list_available"))
 }
 
-/// The receiver that accepts mail for `domain`, if one is registered.
-pub async fn find_for_domain(
-    conn: &mut AsyncPgConnection,
-    domain: &str,
-) -> Result<Option<EmailReceiverRecord>, AppError> {
-    let record = email_receivers::table
-        .filter(email_receivers::mail_domain.eq(domain.to_lowercase()))
-        .filter(email_receivers::is_active.eq(true))
-        .select(EmailReceiverRecord::as_select())
-        .first(conn)
-        .await
-        .optional()
-        .map_err(|err| AppError::db(err, "receivers.find_for_domain.lookup"))?;
-    Ok(record)
-}
-
-/// What `user_id` may do with `receiver` — entirely a question about its
-/// workspace. Receivers in the system workspace are usable by everyone but
-/// administered by nobody.
-pub async fn access_for(
-    conn: &mut AsyncPgConnection,
-    receiver: &EmailReceiverRecord,
-    user_id: i64,
-) -> Result<Option<Access>, AppError> {
-    workspaces::access_for_unit(conn, receiver.workspace_id, user_id).await
-}
-
-pub async fn require_member(
-    conn: &mut AsyncPgConnection,
-    receiver: &EmailReceiverRecord,
-    user_id: i64,
-) -> Result<Access, AppError> {
-    access_for(conn, receiver, user_id)
-        .await?
-        .ok_or_else(|| AppError::Forbidden("you do not have access to this email receiver".into()))
-}
-
-pub async fn require_admin(
-    conn: &mut AsyncPgConnection,
-    receiver: &EmailReceiverRecord,
-    user_id: i64,
-) -> Result<(), AppError> {
-    match require_member(conn, receiver, user_id).await? {
-        Access::Admin => Ok(()),
-        Access::Member => Err(AppError::Forbidden(
-            "only an administrator of this email receiver may do that".into(),
-        )),
-    }
+pub async fn require_member(conn: &mut AsyncPgConnection, receiver: &EmailReceiverRecord, user_id: i64) -> Result<(), AppError> {
+    directories::require_member(conn, receiver.directory_id, user_id).await
 }
 
 /// Build a staging client for a receiver, when it exposes a staging endpoint.
@@ -217,8 +109,12 @@ pub fn worker_client(
 /// as the system receiver's credential. Existing unbound addresses are bound to
 /// it so delivery filtering has something to match against.
 pub async fn ensure_system_receiver(state: &AppState) -> Result<EmailReceiverRecord, AppError> {
+    crate::domains::require_verified(state, &state.config.system_receiver_domain, state.config.system_directory_id).await?;
     let mut conn = state.db.get().await?;
-    let workspace = workspaces::system_workspace(&mut conn).await?;
+    diesel::sql_query("INSERT INTO directories (id) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind::<diesel::sql_types::Uuid, _>(state.config.system_directory_id)
+        .execute(&mut conn).await
+        .map_err(|err| AppError::db(err, "receivers.ensure_system_receiver.directory"))?;
 
     let mail_domain = state.config.system_receiver_domain.to_lowercase();
     let config = json!({ "worker_url": state.config.worker_url });
@@ -235,7 +131,15 @@ pub async fn ensure_system_receiver(state: &AppState) -> Result<EmailReceiverRec
         .rev()
         .collect::<String>();
 
-    let existing = system_receiver(&mut conn).await?;
+    // The domain lookup also preserves the receiver ID when an operator rotates
+    // HERALD_INTERNAL_SECRET. Conflicting rows fail rather than losing a claim.
+    let existing = email_receivers::table
+        .filter(email_receivers::directory_id.eq(state.config.system_directory_id))
+        .filter(email_receivers::inbound_token_hash.eq(&token_hash)
+            .or(email_receivers::mail_domain.eq(&mail_domain)))
+        .order(email_receivers::inbound_token_hash.eq(&token_hash).desc())
+        .select(EmailReceiverRecord::as_select()).first(&mut conn).await.optional()
+        .map_err(|err| AppError::db(err, "receivers.ensure_system_receiver.lookup"))?;
 
     let receiver = match existing {
         Some(existing) => {
@@ -253,45 +157,13 @@ pub async fn ensure_system_receiver(state: &AppState) -> Result<EmailReceiverRec
                 .get_result(&mut conn)
                 .await;
 
-            match updated {
-                Ok(receiver) => receiver,
-                // `SYSTEM_RECEIVER_DOMAIN` now names a domain some user already claimed.
-                // Booting matters more than owning the domain, so keep the rest
-                // of the configuration and leave the claim where it is.
-                Err(diesel::result::Error::DatabaseError(
-                    diesel::result::DatabaseErrorKind::UniqueViolation,
-                    _,
-                )) => {
-                    tracing::warn!(
-                        mail_domain = %mail_domain,
-                        "SYSTEM_RECEIVER_DOMAIN is already claimed by another receiver; \
-                         leaving the system receiver unpinned"
-                    );
-                    diesel::update(email_receivers::table.find(existing.id))
-                        .set((
-                            email_receivers::config.eq(&config),
-                            email_receivers::secret.eq(Some(&secret)),
-                            email_receivers::inbound_token_hash.eq(&token_hash),
-                            email_receivers::inbound_token_hint.eq(&token_hint),
-                            email_receivers::is_active.eq(true),
-                            email_receivers::updated_at.eq(chrono::Utc::now()),
-                        ))
-                        .returning(EmailReceiverRecord::as_returning())
-                        .get_result(&mut conn)
-                        .await
-                        .map_err(|err| {
-                            AppError::db(err, "receivers.ensure_system_receiver.update_unpinned")
-                        })?
-                }
-                Err(err) => {
-                    return Err(AppError::db(err, "receivers.ensure_system_receiver.update"))
-                }
-            }
+            updated.map_err(|err| AppError::db(err, "receivers.ensure_system_receiver.update"))?
+
         }
         None => {
             let new_receiver = NewEmailReceiver {
                 id: state.next_id(),
-                workspace_id: workspace.id,
+                directory_id: state.config.system_directory_id,
                 display_name: "Deployment receiver",
                 mail_domain: Some(&mail_domain),
                 config,
@@ -343,16 +215,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn minted_tokens_are_unique_and_only_stored_hashed() {
-        let first = mint_token();
-        let second = mint_token();
-
-        assert_ne!(first.plaintext, second.plaintext);
-        assert_ne!(first.hash, second.hash);
-        assert!(first.plaintext.starts_with("hrcv_"));
-        // The hash must not leak the credential it stands for.
-        assert!(!first.hash.contains(&first.plaintext));
-        assert_eq!(hash_token(&first.plaintext), first.hash);
-        assert!(first.plaintext.ends_with(&first.hint));
+    fn tokens_are_stored_as_sha256_digests() {
+        let hash = hash_token("receiver-secret");
+        assert_eq!(hash.len(), 64);
+        assert_ne!(hash, hash_token("other-secret"));
     }
 }

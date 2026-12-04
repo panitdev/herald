@@ -1,39 +1,27 @@
-//! Resolution of which [`EmailSender`](super::EmailSender) to use.
-//!
-//! Senders come from two places, checked in this order:
-//!   1. `email_senders` rows the user may use — everything in a workspace they
-//!      can reach, which is their own, any they are a member of, plus the
-//!      deployment's system workspace.
-//!   2. A system sender configured from the deployment environment, if any.
-//!
-//! Because step 2 is optional, herald-api runs fine with no provider key: the
-//! resolver simply relies on whatever the user has registered. Equally, a
-//! deployment can ship a shared key and users need register nothing.
-
+//! Sender resolution within the caller's Surge directory.
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 
 use super::{build_sender, DynEmailSender, EmailProvider};
 use crate::{
+    directories,
     error::AppError,
     models::email_sender::EmailSenderRecord,
     schema::{addresses, email_senders},
     state::AppState,
-    workspaces::{self, Access},
 };
 
-/// Load every sender a user is allowed to use: whatever lives in a workspace
-/// they can reach.
+/// Load active senders in the caller's directory.
 pub async fn list_available(
     state: &AppState,
     user_id: i64,
 ) -> Result<Vec<EmailSenderRecord>, AppError> {
     let mut conn = state.db.get().await?;
-    let workspace_ids = workspaces::accessible_ids(&mut conn, user_id).await?;
+    let directory_id = directories::for_user(&mut conn, user_id).await?;
 
     let rows = email_senders::table
         .filter(email_senders::is_active.eq(true))
-        .filter(email_senders::workspace_id.eq_any(workspace_ids))
+        .filter(email_senders::directory_id.eq(directory_id))
         .order(email_senders::created_at.desc())
         .select(EmailSenderRecord::as_select())
         .load(&mut conn)
@@ -54,8 +42,8 @@ pub fn build_from_record(
 
 /// Resolve the best sender for `user_id` sending from `from_domain`.
 ///
-/// Selection prefers a sender pinned to the exact sending domain, then a
-/// user-owned sender over a shared system one. Domain-pinned senders are never
+/// Selection prefers a sender pinned to the exact sending domain over
+/// an unpinned sender. Domain-pinned senders are never
 /// used for a different (or unknown) domain. Falls back to the environment
 /// system sender when no stored row is eligible.
 pub async fn resolve_sender(
@@ -64,16 +52,9 @@ pub async fn resolve_sender(
     from_domain: Option<&str>,
 ) -> Result<DynEmailSender, AppError> {
     let candidates = list_available(state, user_id).await?;
-    let system_workspace_id = {
-        let mut conn = state.db.get().await?;
-        workspaces::system_workspace(&mut conn).await?.id
-    };
-
     let best = candidates
         .iter()
-        .filter_map(|record| {
-            eligibility_score(record, from_domain, system_workspace_id).map(|score| (score, record))
-        })
+        .filter_map(|record| eligibility_score(record, from_domain).map(|score| (score, record)))
         .max_by(|(left_score, left), (right_score, right)| {
             left_score
                 .cmp(right_score)
@@ -85,6 +66,12 @@ pub async fn resolve_sender(
         return build_from_record(state.http.clone(), record);
     }
 
+    let mut conn = state.db.get().await?;
+    if directories::for_user(&mut conn, user_id).await? != state.config.system_directory_id {
+        return Err(AppError::BadRequest(
+            "no email sender is configured for this directory".into(),
+        ));
+    }
     state.system_email.clone().ok_or_else(|| {
         AppError::BadRequest("no email sender is configured for this account".into())
     })
@@ -92,12 +79,8 @@ pub async fn resolve_sender(
 
 /// Returns `None` when the sender may not be used for `from_domain`, otherwise a
 /// preference score (higher is better).
-fn eligibility_score(
-    record: &EmailSenderRecord,
-    from_domain: Option<&str>,
-    system_workspace_id: i64,
-) -> Option<i32> {
-    let mut score = match (record.mail_domain.as_deref(), from_domain) {
+fn eligibility_score(record: &EmailSenderRecord, from_domain: Option<&str>) -> Option<i32> {
+    let score = match (record.mail_domain.as_deref(), from_domain) {
         // Pinned to a domain that matches the sending domain.
         (Some(pinned), Some(sending)) if pinned.eq_ignore_ascii_case(sending) => 2,
         // Pinned but the sending domain differs or is unknown — not eligible.
@@ -105,12 +88,6 @@ fn eligibility_score(
         // Not pinned to any domain — always eligible.
         (None, _) => 0,
     };
-
-    // A sender the user brought to a workspace of their own beats the shared
-    // deployment one.
-    if record.workspace_id != system_workspace_id {
-        score += 1;
-    }
 
     Some(score)
 }
@@ -129,37 +106,12 @@ pub async fn load_with_conn(
         .ok_or(AppError::NotFound)
 }
 
-/// What `user_id` may do with `sender` — entirely a question about its
-/// workspace, exactly as for receivers.
-pub async fn access_for(
-    conn: &mut AsyncPgConnection,
-    sender: &EmailSenderRecord,
-    user_id: i64,
-) -> Result<Option<Access>, AppError> {
-    workspaces::access_for_unit(conn, sender.workspace_id, user_id).await
-}
-
 pub async fn require_member(
     conn: &mut AsyncPgConnection,
     sender: &EmailSenderRecord,
     user_id: i64,
-) -> Result<Access, AppError> {
-    access_for(conn, sender, user_id)
-        .await?
-        .ok_or_else(|| AppError::Forbidden("you do not have access to this email sender".into()))
-}
-
-pub async fn require_admin(
-    conn: &mut AsyncPgConnection,
-    sender: &EmailSenderRecord,
-    user_id: i64,
 ) -> Result<(), AppError> {
-    match require_member(conn, sender, user_id).await? {
-        Access::Admin => Ok(()),
-        Access::Member => Err(AppError::Forbidden(
-            "only an administrator of this email sender may do that".into(),
-        )),
-    }
+    directories::require_member(conn, sender.directory_id, user_id).await
 }
 
 /// Resolve the sender for a specific `From` address.
@@ -195,6 +147,8 @@ pub async fn resolve_sender_for_address(
         return build_from_record(state.http.clone(), &record);
     }
 
-    let from_domain = normalized.split_once('@').map(|(_, domain)| domain.to_owned());
+    let from_domain = normalized
+        .split_once('@')
+        .map(|(_, domain)| domain.to_owned());
     resolve_sender(state, user_id, from_domain.as_deref()).await
 }

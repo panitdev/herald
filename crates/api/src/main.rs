@@ -11,6 +11,8 @@ mod auth;
 mod blob_store;
 mod config;
 mod db;
+mod directories;
+mod domains;
 mod email;
 mod error;
 mod ids;
@@ -24,7 +26,6 @@ mod routes;
 mod schema;
 mod state;
 mod worker_client;
-mod workspaces;
 
 use blob_store::{DynBlobStore, FsBlobStore};
 use config::{Config, SystemEmailConfig};
@@ -84,17 +85,8 @@ async fn main() {
         realtime: realtime::RealtimeHub::default(),
         system_email,
         auth: auth_setup.provider,
+        embedded_auth: auth_setup.embedded,
     };
-
-    // The system workspace owns the deployment receiver and is what makes every
-    // user a member of it, so it has to exist before the receiver does.
-    let system_workspace = workspaces::ensure_system_workspace(&state)
-        .await
-        .expect("failed to provision the system workspace");
-    tracing::info!(
-        workspace_id = system_workspace.id,
-        "system workspace ready"
-    );
 
     // The deployment-wide receiver must exist before anything replays mail:
     // legacy raw rows and the bundled Cloudflare worker both resolve to it.
@@ -161,6 +153,7 @@ async fn main() {
 }
 
 struct AuthSetup {
+    embedded: Option<Arc<surge::EmbeddedProvider>>,
     provider: Arc<dyn surge::AuthProvider>,
     /// Browser-facing `/v1` perimeter. Every provider builds one now: embedded
     /// runs the handlers locally, remote reverse-proxies them to the upstream
@@ -179,7 +172,11 @@ async fn build_auth(config: &Config) -> AuthSetup {
             let surge_router =
                 Arc::clone(&provider).browser_router(browser_config(config, session_ttl));
 
-            AuthSetup { provider, surge_router }
+            AuthSetup {
+                provider,
+                surge_router,
+                embedded: None,
+            }
         }
         config::SurgeMode::Remote { url, service_token } => {
             let provider = surge::remote(surge::RemoteConfig {
@@ -201,7 +198,11 @@ async fn build_auth(config: &Config) -> AuthSetup {
 
             tracing::info!("surge remote provider with proxied browser router mounted");
 
-            AuthSetup { provider, surge_router }
+            AuthSetup {
+                provider,
+                surge_router,
+                embedded: None,
+            }
         }
         config::SurgeMode::Embedded { pepper } => {
             let embedded = surge::EmbeddedProvider::new(surge::EmbeddedConfig {
@@ -221,19 +222,22 @@ async fn build_auth(config: &Config) -> AuthSetup {
             ));
 
             // Mounting this also starts Surge's 15-minute maintenance sweep.
-            let surge_router = Arc::clone(&embedded).browser_router(
-                surge::router::BrowserRouterConfig {
+            let surge_router =
+                Arc::clone(&embedded).browser_router(surge::router::BrowserRouterConfig {
                     rate_limiter: Some(rate_limiter),
                     return_origins: Some(config.cors_origins.clone()),
                     factor_policy: Some(surge::router::FactorPolicy::None),
                     allow_inline: Some(true),
                     ..browser_config(config, session_ttl)
-                },
-            );
+                });
 
             tracing::info!("surge embedded provider with browser router mounted");
 
-            AuthSetup { provider: embedded, surge_router }
+            AuthSetup {
+                provider: embedded.clone(),
+                surge_router,
+                embedded: Some(embedded),
+            }
         }
     }
 }
@@ -291,7 +295,10 @@ fn build_system_email_sender(config: &Config, http: &reqwest::Client) -> Option<
 
     match build_sender(http.clone(), provider, &sender_config, Some(&secret)) {
         Ok(sender) => {
-            tracing::info!(provider = provider.as_str(), "system email sender configured");
+            tracing::info!(
+                provider = provider.as_str(),
+                "system email sender configured"
+            );
             Some(sender)
         }
         Err(error) => {
@@ -350,7 +357,11 @@ async fn recover_receiver_from_r2(
         }
     };
 
-    tracing::info!(receiver_id = receiver.id, count = items.len(), "recovery: found R2 items");
+    tracing::info!(
+        receiver_id = receiver.id,
+        count = items.len(),
+        "recovery: found R2 items"
+    );
 
     for item in items {
         let exists = exists_by_r2_key(state, &item.key).await;
@@ -424,3 +435,6 @@ async fn insert_recovered(
     )
     .await
 }
+
+#[cfg(test)]
+mod directory_tests;

@@ -13,6 +13,7 @@ pub struct Config {
     /// surge-server owns expiry and this only describes it.
     pub surge_session_ttl_hours: u64,
     pub system_receiver_domain: String,
+    pub system_directory_id: uuid::Uuid,
     pub blob_store_root: PathBuf,
     pub api_port: u16,
     pub cors_origins: Vec<String>,
@@ -118,6 +119,9 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(720),
+            system_directory_id: env::var("SYSTEM_DIRECTORY_ID")
+                .map(|value| value.parse().expect("SYSTEM_DIRECTORY_ID must be a UUID"))
+                .unwrap_or(crate::directories::DEFAULT_DIRECTORY_ID),
             system_receiver_domain: env::var("SYSTEM_RECEIVER_DOMAIN")
                 .unwrap_or_else(|_| "panit.dev".to_owned()),
             blob_store_root: env::var("BLOB_STORE_ROOT")

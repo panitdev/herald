@@ -22,6 +22,8 @@ pub struct AppState {
     pub system_email: Option<DynEmailSender>,
     /// Surge session/identity provider (remote — talks to `surge-server` over HTTP).
     pub auth: Arc<dyn surge::AuthProvider>,
+    /// Embedded domain reads use Surge's public API, just like remote reads.
+    pub embedded_auth: Option<Arc<surge::EmbeddedProvider>>,
 }
 
 impl AppState {

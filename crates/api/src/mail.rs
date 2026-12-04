@@ -26,7 +26,7 @@ use crate::{
     },
     schema::{
         addresses, attachments, mailboxes, message_mailboxes, message_recipients, messages,
-        raw_inbound_mails, sync_events, user_addresses,
+        raw_inbound_mails, sync_events, users,
     },
     state::AppState,
 };
@@ -67,7 +67,10 @@ pub async fn ingest_raw_mail(
     let saved = if r2_key.is_some() {
         diesel::insert_into(raw_inbound_mails::table)
             .values(&new_mail)
-            .on_conflict((raw_inbound_mails::raw_sha256, raw_inbound_mails::receiver_id))
+            .on_conflict((
+                raw_inbound_mails::raw_sha256,
+                raw_inbound_mails::receiver_id,
+            ))
             .do_update()
             .set((
                 raw_inbound_mails::blob_key.eq(excluded(raw_inbound_mails::blob_key)),
@@ -81,7 +84,10 @@ pub async fn ingest_raw_mail(
     } else {
         diesel::insert_into(raw_inbound_mails::table)
             .values(&new_mail)
-            .on_conflict((raw_inbound_mails::raw_sha256, raw_inbound_mails::receiver_id))
+            .on_conflict((
+                raw_inbound_mails::raw_sha256,
+                raw_inbound_mails::receiver_id,
+            ))
             .do_update()
             .set((
                 raw_inbound_mails::blob_key.eq(excluded(raw_inbound_mails::blob_key)),
@@ -184,8 +190,8 @@ pub async fn persist_outbound_mail(
                 .execute(conn)
                 .await?;
 
-            let address_id = user_addresses::table
-                .filter(user_addresses::user_id.eq(user_id))
+            let address_id = users::table
+                .filter(users::id.eq(user_id))
                 .inner_join(addresses::table)
                 .filter(addresses::address.eq(&email.from.email))
                 .select(addresses::id)
@@ -316,7 +322,11 @@ fn serialize_outbound(email: &OutboundEmail, message_id: &str) -> Vec<u8> {
         .iter()
         .map(EmailAddress::to_header)
         .collect::<Vec<_>>();
-    let body = email.text.as_deref().or(email.html.as_deref()).unwrap_or_default();
+    let body = email
+        .text
+        .as_deref()
+        .or(email.html.as_deref())
+        .unwrap_or_default();
     let content_type = if email.text.is_some() {
         "text/plain"
     } else {
@@ -341,9 +351,9 @@ pub async fn find_owned_message(
     message_id: i64,
 ) -> Result<(Message, RawInboundMail), AppError> {
     let mut conn = state.db.get().await?;
-    let accessible_address_ids = user_addresses::table
-        .filter(user_addresses::user_id.eq(user_id))
-        .select(user_addresses::address_id);
+    let accessible_address_ids = users::table
+        .filter(users::id.eq(user_id))
+        .select(users::address_id);
     let accessible_mailbox_ids = mailboxes::table
         .filter(mailboxes::address_id.eq_any(accessible_address_ids))
         .select(mailboxes::id);
@@ -379,17 +389,18 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
         Some(receiver_id) => crate::receivers::load(state, receiver_id).await?,
         None => {
             let mut conn = state.db.get().await?;
-            crate::receivers::system_receiver(&mut conn).await?.ok_or_else(|| {
-                AppError::BadRequest("no receiver is configured for this message".into())
-            })?
+            crate::receivers::system_receiver(&mut conn, state)
+                .await?
+                .ok_or_else(|| {
+                    AppError::BadRequest("no receiver is configured for this message".into())
+                })?
         }
     };
     let receiver_id = receiver.id;
-    let receiver_domain = {
-        let mut conn = state.db.get().await?;
-        let is_system = crate::receivers::is_system(&mut conn, &receiver).await?;
-        receiver.mail_domain.clone().filter(|_| is_system)
-    };
+    let receiver_domain = receiver
+        .mail_domain
+        .clone()
+        .filter(|_| crate::receivers::is_system(state, &receiver));
 
     if mail.processed_at.is_some() {
         cleanup_worker_staging(state, mail_id, mail.r2_key.as_deref(), &receiver).await;
@@ -487,9 +498,9 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
                     .find(|mailbox| mailbox.system_role.as_deref() == Some("inbox"))
                     .cloned()
                     .ok_or_else(|| AppError::BadRequest("missing inbox mailbox".into()))?;
-                let target_user_ids: Vec<i64> = user_addresses::table
-                    .filter(user_addresses::address_id.eq(address.id))
-                    .select(user_addresses::user_id)
+                let target_user_ids: Vec<i64> = users::table
+                    .filter(users::address_id.eq(address.id))
+                    .select(users::id)
                     .load(conn)
                     .await?;
 
@@ -851,7 +862,12 @@ mod tests {
         // ...never into an inbox belonging to another receiver, even when it is
         // the system receiver holding the broadest privileges.
         assert!(!is_deliverable("ada@panit.dev", Some(9), 7, None));
-        assert!(!is_deliverable("ada@panit.dev", Some(9), 1, Some("panit.dev")));
+        assert!(!is_deliverable(
+            "ada@panit.dev",
+            Some(9),
+            1,
+            Some("panit.dev")
+        ));
     }
 
     #[test]

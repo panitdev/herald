@@ -1,7 +1,7 @@
 use axum::{
-    Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    Json,
 };
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
@@ -12,7 +12,7 @@ use crate::{
     auth::AuthUser,
     error::{ApiResult, AppError},
     models::user::User,
-    schema::{contacts, users},
+    schema::{addresses, contacts, users},
     state::AppState,
 };
 
@@ -81,13 +81,14 @@ pub async fn search_users(
 
     // username is stored lowercase; display_name uses ILIKE for case-insensitive match
     let rows = users::table
+        .inner_join(addresses::table)
         .filter(users::id.ne(user.id))
         .filter(
-            users::username
+            addresses::address
                 .like(&pattern)
                 .or(users::display_name.ilike(&pattern)),
         )
-        .order(users::username.asc())
+        .order(addresses::address.asc())
         .limit(4)
         .select(User::as_select())
         .load(&mut conn)

@@ -1,8 +1,8 @@
 use axum::{
-    Json,
     extract::{Query, State},
+    Json,
 };
-use diesel::{ExpressionMethods, QueryDsl, SelectableHelper, dsl};
+use diesel::{dsl, ExpressionMethods, QueryDsl, SelectableHelper};
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,7 +19,7 @@ use crate::{
     },
     schema::{
         attachments, chat_messages, conversation_participants, conversations, drops, mailboxes,
-        message_mailboxes, message_recipients, messages, sync_events, user_addresses,
+        message_mailboxes, message_recipients, messages, sync_events, users,
     },
     state::AppState,
 };
@@ -76,9 +76,9 @@ pub async fn bootstrap(
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<BootstrapResponse>> {
     let mut conn = state.db.get().await?;
-    let accessible_address_ids = user_addresses::table
-        .filter(user_addresses::user_id.eq(user.id))
-        .select(user_addresses::address_id);
+    let accessible_address_ids = users::table
+        .filter(users::id.eq(user.id))
+        .select(users::address_id);
 
     let mailboxes = mailboxes::table
         .filter(mailboxes::address_id.eq_any(accessible_address_ids))

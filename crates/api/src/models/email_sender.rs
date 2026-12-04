@@ -10,7 +10,7 @@ use crate::schema::email_senders;
 /// provider credentials that must never reach API clients. Use
 /// `crate::routes::email_senders::EmailSenderResponse` for public output.
 ///
-/// Ownership lives on `workspace_id`, not here — see [`crate::workspaces`].
+/// Units are owned by a Surge directory.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = email_senders)]
@@ -30,15 +30,15 @@ pub struct EmailSenderRecord {
     pub is_active: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-    /// The workspace that owns this sender and decides who may administer it.
-    pub workspace_id: i64,
+    /// The Surge directory that owns this sender.
+    pub directory_id: uuid::Uuid,
 }
 
 #[derive(Debug, Insertable)]
 #[diesel(table_name = email_senders)]
 pub struct NewEmailSender<'a> {
     pub id: i64,
-    pub workspace_id: i64,
+    pub directory_id: uuid::Uuid,
     pub provider: &'a str,
     pub display_name: &'a str,
     pub mail_domain: Option<&'a str>,

@@ -37,6 +37,7 @@ diesel::table! {
     addresses (id) {
         id          -> Int8,
         address     -> Varchar,
+        surge_address_id -> Uuid,
         created_at  -> Timestamptz,
         receiver_id -> Nullable<Int8>,
         sender_id   -> Nullable<Int8>,
@@ -58,22 +59,9 @@ diesel::table! {
 }
 
 diesel::table! {
-    workspaces (id) {
-        id            -> Int8,
-        kind          -> Text,
-        name          -> Text,
-        owner_user_id -> Nullable<Int8>,
-        created_at    -> Timestamptz,
-        updated_at    -> Timestamptz,
-    }
-}
-
-diesel::table! {
-    workspace_members (workspace_id, user_id) {
-        workspace_id -> Int8,
-        user_id      -> Int8,
-        role         -> Text,
-        created_at   -> Timestamptz,
+    directories (id) {
+        id -> Uuid,
+        created_at -> Timestamptz,
     }
 }
 
@@ -89,7 +77,7 @@ diesel::table! {
         is_active      -> Bool,
         created_at     -> Timestamptz,
         updated_at     -> Timestamptz,
-        workspace_id   -> Int8,
+        directory_id   -> Uuid,
     }
 }
 
@@ -105,7 +93,7 @@ diesel::table! {
         is_active          -> Bool,
         created_at         -> Timestamptz,
         updated_at         -> Timestamptz,
-        workspace_id       -> Int8,
+        directory_id       -> Uuid,
     }
 }
 
@@ -127,20 +115,12 @@ diesel::table! {
     users (id) {
         id         -> Int8,
         identity_id -> Uuid,
-        username   -> Varchar,
-        address    -> Varchar,
+        directory_id -> Uuid,
+        address_id -> Int8,
         display_name -> Text,
         avatar_url -> Nullable<Text>,
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
-    user_addresses (user_id, address_id) {
-        user_id    -> Int8,
-        address_id -> Int8,
-        created_at -> Timestamptz,
     }
 }
 
@@ -226,11 +206,6 @@ diesel::table! {
 diesel::joinable!(addresses -> email_receivers (receiver_id));
 diesel::joinable!(addresses -> email_senders (sender_id));
 diesel::joinable!(drops -> users (user_id));
-diesel::joinable!(workspace_members -> workspaces (workspace_id));
-diesel::joinable!(workspace_members -> users (user_id));
-diesel::joinable!(workspaces -> users (owner_user_id));
-diesel::joinable!(email_receivers -> workspaces (workspace_id));
-diesel::joinable!(email_senders -> workspaces (workspace_id));
 diesel::joinable!(raw_inbound_mails -> email_receivers (receiver_id));
 diesel::joinable!(mailboxes -> addresses (address_id));
 diesel::joinable!(attachments -> messages (message_id));
@@ -244,8 +219,6 @@ diesel::joinable!(message_mailboxes -> messages (message_id));
 diesel::joinable!(message_recipients -> messages (message_id));
 diesel::joinable!(messages -> raw_inbound_mails (raw_inbound_mail_id));
 diesel::joinable!(sync_events -> users (user_id));
-diesel::joinable!(user_addresses -> addresses (address_id));
-diesel::joinable!(user_addresses -> users (user_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     addresses,
@@ -255,6 +228,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     conversation_participants,
     conversations,
     drops,
+    directories,
     email_receivers,
     email_senders,
     mailboxes,
@@ -263,8 +237,11 @@ diesel::allow_tables_to_appear_in_same_query!(
     messages,
     raw_inbound_mails,
     sync_events,
-    user_addresses,
     users,
-    workspace_members,
-    workspaces,
 );
+
+diesel::joinable!(email_receivers -> directories (directory_id));
+diesel::joinable!(email_senders -> directories (directory_id));
+
+diesel::joinable!(users -> addresses (address_id));
+diesel::joinable!(users -> directories (directory_id));

@@ -14,9 +14,9 @@ services:
       HERALD_INTERNAL_SECRET: ${HERALD_INTERNAL_SECRET:?HERALD_INTERNAL_SECRET must be set}
       HERALD_WORKER_URL: ${HERALD_WORKER_URL:?HERALD_WORKER_URL must be set}
       SURGE_URL: ${SURGE_URL:-http://localhost:3000}
-      # Needs the `introspect` and `browser_proxy` grants:
+      # Needs the `introspect`, `browser_proxy` and `domain_read` grants:
       #   surge-server svc create --name herald \
-      #     --grant introspect --grant browser_proxy
+      #     --grant introspect --grant browser_proxy --grant domain_read
       # Without browser_proxy, Surge refuses the end-user address herald
       # forwards and keys login rate limits on this container instead, so a
       # handful of failed logins locks out every user.
@@ -27,6 +27,7 @@ services:
       # perimeter at /v1 and uses this as its allowed origin, so the API
       # refuses to start without it. Comma-separated for multiple origins.
       CORS_ORIGIN: ${CORS_ORIGIN:-https://herald.panit.dev}
+      SYSTEM_DIRECTORY_ID: ${SYSTEM_DIRECTORY_ID:-00000000-0000-0000-0000-000000000001}
       SYSTEM_RECEIVER_DOMAIN: ${SYSTEM_RECEIVER_DOMAIN:-panit.dev}
       SNOWFLAKE_MACHINE_ID: ${SNOWFLAKE_MACHINE_ID:-1}
       SNOWFLAKE_NODE_ID: ${SNOWFLAKE_NODE_ID:-1}

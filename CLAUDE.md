@@ -75,3 +75,14 @@ _Add a brief overview of your project architecture_
 ## Conventions & Patterns
 
 _Add your project-specific conventions here_
+
+## Email unit ownership
+
+Receivers and senders belong to a **Surge directory**. A user may use only
+units in their own directory; operators administer units until Surge directory
+roles are available. The bundled worker authenticates as the deployment's system
+receiver, provisioned on startup from `HERALD_INTERNAL_SECRET`,
+`SYSTEM_RECEIVER_DOMAIN`, and `SYSTEM_DIRECTORY_ID` (default: Surge's default
+directory UUID). Startup requires Surge to report the domain verified for that
+directory; remote service tokens need `domain_read`. See
+`internal-docs/email-units.md`.
