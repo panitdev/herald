@@ -135,7 +135,7 @@ pub async fn ensure_system_receiver(
         .await
         .map_err(|err| AppError::db(err, "receivers.ensure_system_receiver.directory"))?;
     drop(conn);
-    if let Err(error) = crate::domains::require_verified(state, domain, directory_id).await {
+    if let Err(error) = crate::domains::require_verified(&state.surge, domain, directory_id).await {
         // Surge refused the domain: it stops counting as verified. A failed
         // read keeps the cached status, as the reconcile job does.
         if matches!(error, AppError::Forbidden(_)) {

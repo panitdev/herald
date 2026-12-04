@@ -1,10 +1,56 @@
 //! Surge is the authority for verified domain ownership. Only the bootstrap and
 //! the reconcile job read it; mail paths use the cache in `mail_domains`.
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{config::SurgeMode, error::AppError, state::AppState};
+use crate::{config::SurgeMode, error::AppError};
+
+/// Read access to Surge's directory and domain data in any mode. It holds only
+/// what the reads need, so admin commands can build one without the server's
+/// state; the server keeps one in `AppState`.
+#[derive(Clone)]
+pub struct SurgeAccess {
+    mode: SurgeMode,
+    http: reqwest::Client,
+    /// The embedded engine, which serve also uses as its auth provider. Built
+    /// without a browser router, so no maintenance sweep starts here.
+    embedded: Option<Arc<surge::EmbeddedProvider>>,
+}
+
+impl SurgeAccess {
+    /// Remote and test modes open no connection. Embedded mode opens Surge's
+    /// engine on `database_url`; `session_ttl` is the engine's session lifetime.
+    pub async fn connect(
+        mode: &SurgeMode,
+        database_url: &str,
+        session_ttl: std::time::Duration,
+        http: reqwest::Client,
+    ) -> anyhow::Result<Self> {
+        let embedded = match mode {
+            SurgeMode::Embedded { pepper } => Some(Arc::new(
+                surge::EmbeddedProvider::new(surge::EmbeddedConfig {
+                    database_url: secrecy::SecretString::from(database_url.to_owned()),
+                    pepper: secrecy::SecretString::from(pepper.clone()),
+                    session_ttl,
+                })
+                .await?,
+            )),
+            _ => None,
+        };
+        Ok(Self {
+            mode: mode.clone(),
+            http,
+            embedded,
+        })
+    }
+
+    pub fn embedded(&self) -> Option<&Arc<surge::EmbeddedProvider>> {
+        self.embedded.as_ref()
+    }
+}
 
 #[derive(Deserialize)]
 struct Domain {
@@ -27,16 +73,16 @@ fn verify(domain: &Domain, name: &str, directory_id: Uuid) -> Result<(), AppErro
 }
 
 pub async fn require_verified(
-    state: &AppState,
+    surge: &SurgeAccess,
     name: &str,
     directory_id: Uuid,
 ) -> Result<(), AppError> {
-    verify(&fetch(state, name).await?, name, directory_id)
+    verify(&fetch(surge, name).await?, name, directory_id)
 }
 
-async fn fetch(state: &AppState, name: &str) -> Result<Domain, AppError> {
+async fn fetch(surge: &SurgeAccess, name: &str) -> Result<Domain, AppError> {
     let name = name.to_ascii_lowercase();
-    let domain = match &state.config.surge_mode {
+    let domain = match &surge.mode {
         SurgeMode::Remote { url, service_token } => {
             let mut endpoint = url::Url::parse(url)
                 .map_err(|_| AppError::BadRequest("invalid SURGE_URL".into()))?;
@@ -45,7 +91,7 @@ async fn fetch(state: &AppState, name: &str) -> Result<Domain, AppError> {
                 .map_err(|_| AppError::BadRequest("invalid SURGE_URL".into()))?
                 .pop_if_empty()
                 .extend(["v1", "domains", &name]);
-            let response = state
+            let response = surge
                 .http
                 .get(endpoint)
                 .bearer_auth(service_token)
@@ -67,7 +113,7 @@ async fn fetch(state: &AppState, name: &str) -> Result<Domain, AppError> {
                 .await?
         }
         SurgeMode::Embedded { .. } => {
-            let embedded = state.embedded_auth.as_ref().ok_or(AppError::Internal)?;
+            let embedded = surge.embedded.as_ref().ok_or(AppError::Internal)?;
             let domain = embedded
                 .engine()
                 .get_domain(&name)
@@ -121,10 +167,10 @@ fn single_verified(directory_id: Uuid, domains: Vec<DirectoryDomain>) -> Option<
 /// `None` when the directory has no domain, an unverified one, or Surge does not
 /// know the directory. A failed read is `ServiceUnavailable`.
 pub async fn directory_mail_domain(
-    state: &AppState,
+    surge: &SurgeAccess,
     directory_id: Uuid,
 ) -> Result<Option<String>, AppError> {
-    let domains = match &state.config.surge_mode {
+    let domains = match &surge.mode {
         SurgeMode::Remote { url, service_token } => {
             let mut endpoint = url::Url::parse(url)
                 .map_err(|_| AppError::BadRequest("invalid SURGE_URL".into()))?;
@@ -133,7 +179,7 @@ pub async fn directory_mail_domain(
                 .map_err(|_| AppError::BadRequest("invalid SURGE_URL".into()))?
                 .pop_if_empty()
                 .extend(["v1", "directories", &directory_id.to_string(), "domains"]);
-            let response = state
+            let response = surge
                 .http
                 .get(endpoint)
                 .bearer_auth(service_token)
@@ -163,7 +209,7 @@ pub async fn directory_mail_domain(
                 })?
         }
         SurgeMode::Embedded { .. } => {
-            let embedded = state.embedded_auth.as_ref().ok_or(AppError::Internal)?;
+            let embedded = surge.embedded.as_ref().ok_or(AppError::Internal)?;
             match embedded.engine().list_directory_domains(directory_id).await {
                 Ok(domains) => domains
                     .into_iter()

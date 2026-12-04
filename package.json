@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "dev:ui": "bun --cwd packages/ui dev",
-    "dev:api": "cargo run -p herald-api",
+    "dev:api": "cargo run -p herald-api -- serve",
+    "db:migrate": "cargo run -p herald-api -- migrate",
     "dev:receiver": "bun --cwd packages/workers-receiver dev",
     "deploy:receiver": "bun --cwd packages/workers-receiver deploy",
     "deploy:ui": "bun run --cwd packages/ui deploy",

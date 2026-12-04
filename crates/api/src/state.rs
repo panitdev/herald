@@ -2,8 +2,8 @@ use axum::extract::FromRef;
 use std::sync::Arc;
 
 use crate::{
-    blob_store::BlobStore, config::Config, db::DbPool, ids::IdGen, realtime::RealtimeHub,
-    worker_client::InboundWorkerFactory,
+    blob_store::BlobStore, config::Config, db::DbPool, domains::SurgeAccess, ids::IdGen,
+    realtime::RealtimeHub, worker_client::InboundWorkerFactory,
 };
 
 #[derive(Clone)]
@@ -19,8 +19,8 @@ pub struct AppState {
     pub realtime: RealtimeHub,
     /// Surge session/identity provider (remote — talks to `surge-server` over HTTP).
     pub auth: Arc<dyn surge::AuthProvider>,
-    /// Embedded domain reads use Surge's public API, just like remote reads.
-    pub embedded_auth: Option<Arc<surge::EmbeddedProvider>>,
+    /// Surge directory and domain reads, in whichever mode Surge runs.
+    pub surge: SurgeAccess,
 }
 
 impl AppState {

@@ -35,7 +35,9 @@ pub enum SurgeMode {
 }
 
 impl SurgeMode {
-    fn from_env() -> Self {
+    /// Reads only the Surge variables, so admin commands can reach Surge
+    /// without the server's full configuration.
+    pub fn from_env() -> Self {
         #[cfg(feature = "test-provider")]
         if env::var("SURGE_TEST_PROVIDER").as_deref() == Ok("true") {
             return Self::Test;

@@ -60,13 +60,24 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 ## Build & Test
 
-_Add your build and test commands here_
+The `herald-api` binary takes a subcommand, like `surge-server`; with none it
+prints help and exits. Admin commands live in `crates/api/src/cli/`, one module
+each, and set up only what they need, never the server's full state.
 
 ```bash
-# Example:
-# npm install
-# npm test
+cargo run -p herald-api -- serve     # run the API (bun dev:api); the image's default
+cargo run -p herald-api -- migrate   # apply migrations and exit (bun db:migrate)
+cargo run -p herald-api -- --help    # list every subcommand
+docker compose -f infra/compose.yml run --rm api migrate   # from the image
+
+# Tests; the ignored ones need DATABASE_URL (see .env)
+cargo test -p herald-api --features test-provider -- --include-ignored
+cargo test -p herald-api -- --include-ignored
+cargo clippy -p herald-api --all-targets --features test-provider
 ```
+
+Browser testing: run the API in Surge test mode (`SURGE_TEST_PROVIDER=true` plus
+`cargo run -p herald-api --features test-provider -- serve`).
 
 ## Architecture Overview
 

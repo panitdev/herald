@@ -22,21 +22,34 @@ It uses **PostgreSQL** (via diesel + diesel-async) for relational data, a local
 filesystem blob store for raw email bodies and attachments, and an in-process
 `RealtimeHub` that serves WebSocket connections for mailbox events.
 
+The `herald-api` binary takes a subcommand, like `surge-server`; with none it
+prints help and exits. `serve` runs the server; admin commands live in
+`crates/api/src/cli/`, one module each, and set up only what they need (the
+database, Surge access), never the server's full state.
+
+```
+herald-api serve     # run the API (the Docker image's default command)
+herald-api migrate   # apply pending migrations and exit; needs only DATABASE_URL
+herald-api --help    # list every subcommand
+```
+
 Run locally with Docker Compose:
 
 ```
 docker compose -f infra/compose.yml up
 ```
 
-Database migrations are embedded in the binary and run automatically on startup
-(`diesel_migrations`). To apply them against an external DB directly:
+or with Cargo (`bun dev:api` is `cargo run -p herald-api -- serve`).
+
+Database migrations are embedded in the binary (`diesel_migrations`) and `serve`
+applies them on startup. To apply them without starting the server:
 
 ```
-# local
-bun db:migrate:local
+# local, against DATABASE_URL from .env
+bun db:migrate
 
-# remote
-bun db:migrate:remote
+# a deployed database, from the image
+docker compose -f infra/compose.yml run --rm api migrate
 ```
 
 ## Email Receiver (Cloudflare Workers)
@@ -87,8 +100,29 @@ When you have updated routes, have routeTree.gen.ts regenerated and staged befor
 
 Use `http://localhost:3000` for real browser testing. Run the API in Surge test
 mode (`SURGE_TEST_PROVIDER=true` plus `cargo run -p herald-api --features
-test-provider`); every request is then authenticated as a fixed test identity,
+test-provider -- serve`); every request is then authenticated as a fixed test identity,
 so no login or cookie domain is needed.
+
+## Build & Test
+
+The `herald-api` binary takes a subcommand, like `surge-server`; with none it
+prints help and exits. Admin commands live in `crates/api/src/cli/`, one module
+each, and set up only what they need, never the server's full state.
+
+```bash
+cargo run -p herald-api -- serve     # run the API (bun dev:api); the image's default
+cargo run -p herald-api -- migrate   # apply migrations and exit (bun db:migrate)
+cargo run -p herald-api -- --help    # list every subcommand
+docker compose -f infra/compose.yml run --rm api migrate   # from the image
+
+# Tests; the ignored ones need DATABASE_URL (see .env)
+cargo test -p herald-api --features test-provider -- --include-ignored
+cargo test -p herald-api -- --include-ignored
+cargo clippy -p herald-api --all-targets --features test-provider
+```
+
+Browser testing: run the API in Surge test mode (`SURGE_TEST_PROVIDER=true` plus
+`cargo run -p herald-api --features test-provider -- serve`).
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:46cd31e7 -->
 ## Beads Issue Tracker

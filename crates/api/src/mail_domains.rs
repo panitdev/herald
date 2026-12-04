@@ -422,7 +422,7 @@ async fn directories_to_check(state: &AppState) -> Result<BTreeSet<Uuid>, AppErr
 /// result. Units are never written: liveness is computed from this cache.
 pub async fn reconcile(state: &AppState, dns: &dyn Dns) -> Result<(), AppError> {
     for directory_id in directories_to_check(state).await? {
-        match domains::directory_mail_domain(state, directory_id).await {
+        match domains::directory_mail_domain(&state.surge, directory_id).await {
             Ok(domain) => record_surge_status(state, directory_id, domain.as_deref()).await?,
             Err(e) => {
                 tracing::warn!(%directory_id, error = %e, "Surge domain read failed; keeping the cached status")

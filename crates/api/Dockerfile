@@ -34,4 +34,7 @@ USER herald
 
 EXPOSE 3001
 
-CMD ["herald-api"]
+# Subcommands as in surge-server: `serve` by default; pass another to run an
+# admin command, e.g. `docker compose -f infra/compose.yml run --rm api migrate`.
+ENTRYPOINT ["/usr/local/bin/herald-api"]
+CMD ["serve"]

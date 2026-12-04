@@ -117,6 +117,14 @@ async fn scratch() -> (
     })
     .await
     .unwrap();
+    let surge = crate::domains::SurgeAccess::connect(
+        &config.surge_mode,
+        &database_url,
+        std::time::Duration::from_secs(3600),
+        http.clone(),
+    )
+    .await
+    .unwrap();
     let state = AppState {
         db: crate::db::init_pool(&database_url).await,
         blob_store: Arc::new(crate::blob_store::FsBlobStore::new(
@@ -126,7 +134,7 @@ async fn scratch() -> (
         config,
         http,
         auth,
-        embedded_auth: None,
+        surge,
         ids: crate::ids::IdGen::new(1, 1),
         realtime: Default::default(),
     };
