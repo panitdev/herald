@@ -21,6 +21,10 @@ pub fn hash_token(token: &str) -> String {
 
 /// Resolve the receiver a bearer token belongs to. Lookup is by digest, so the
 /// plaintext never has to be compared against stored data.
+///
+/// This is the whole of inbound routing: token -> receiver -> the receiver's
+/// directory, whose addresses are the only delivery targets. It reads only
+/// Herald's database; no domain lookup and no Surge call.
 pub async fn authenticate(state: &AppState, token: &str) -> Result<EmailReceiverRecord, AppError> {
     let mut conn = state.db.get().await?;
     let receiver = email_receivers::table

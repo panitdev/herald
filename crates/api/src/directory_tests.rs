@@ -20,7 +20,10 @@ use diesel::{Connection, ExpressionMethods, PgConnection, QueryDsl, SelectableHe
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection};
 use diesel_migrations::MigrationHarness;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -30,6 +33,7 @@ async fn scratch() -> (
     String,
     tokio::task::JoinHandle<()>,
     Arc<RwLock<(StatusCode, Value)>>,
+    Arc<AtomicUsize>,
 ) {
     let reply = Arc::new(RwLock::new((
         StatusCode::OK,
@@ -37,11 +41,18 @@ async fn scratch() -> (
             "name": "tenant.test", "directory_id": DEFAULT_DIRECTORY_ID, "verified_at": "2026-12-01T00:00:00Z"
         }),
     )));
+    // Every request reaching the mock Surge, on any path, is counted.
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
     let app = Router::new().route("/v1/domains/tenant.test", get(|State(reply): State<Arc<RwLock<(StatusCode, Value)>>>, headers: HeaderMap| async move {
         assert_eq!(headers.get("authorization").unwrap(), "Bearer domain-reader");
         let (status, body) = reply.read().await.clone();
         (status, Json(body))
-    })).with_state(reply.clone());
+    })).fallback(|| async { StatusCode::NOT_FOUND }).with_state(reply.clone())
+        .layer(axum::middleware::from_fn(move |request: axum::extract::Request, next: axum::middleware::Next| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            next.run(request)
+        }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let surge_url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -116,7 +127,7 @@ async fn scratch() -> (
             .await
             .unwrap();
     }
-    (state, admin, name, server, reply)
+    (state, admin, name, server, reply, hits)
 }
 
 async fn cleanup(
@@ -136,7 +147,7 @@ async fn cleanup(
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
 async fn directory_units_are_isolated_in_listing_and_binding() {
-    let (state, admin, name, server, _) = scratch().await;
+    let (state, admin, name, server, _, _) = scratch().await;
     {
         let mut conn = state.db.get().await.unwrap();
         conn.batch_execute(
@@ -258,7 +269,7 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
 async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
-    let (state, admin, name, server, reply) = scratch().await;
+    let (state, admin, name, server, reply, _) = scratch().await;
     {
         let mut conn = state.db.get().await.unwrap();
         for invalid in [
@@ -415,7 +426,7 @@ async fn active(conn: &mut AsyncPgConnection, id: i64) -> (bool, bool) {
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
 async fn units_serve_their_directorys_surge_domain_once_mail_dns_passes() {
     use crate::mail_domains;
-    let (state, admin, name, server, reply) = scratch().await;
+    let (state, admin, name, server, reply, _) = scratch().await;
     {
         let mut conn = state.db.get().await.unwrap();
         conn.batch_execute(
@@ -501,7 +512,7 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
             self.0.clone()
         }
     }
-    let (mut state, admin, name, server, reply) = scratch().await;
+    let (mut state, admin, name, server, reply, _) = scratch().await;
     let worker = Arc::new(MockWorkerClient::new());
     state.workers = Arc::new(Factory(worker.clone()));
     state.system_email = Some(
@@ -681,5 +692,144 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
             1
         );
     }
+    cleanup(state, admin, name, server).await;
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
+async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
+    use crate::schema::{mailboxes, message_mailboxes, messages, raw_inbound_mails};
+    let (state, admin, name, server, _, surge_hits) = scratch().await;
+    let mut conn = state.db.get().await.unwrap();
+    // Both directories hold an address on the same domain, so only the
+    // receiver's directory can tell them apart. Units are seeded directly, so
+    // nothing below has a reason to reach Surge.
+    conn.batch_execute(&format!(
+        "INSERT INTO directories (id) VALUES
+            ('00000000-0000-0000-0000-000000000002'), ('00000000-0000-0000-0000-000000000003');
+        INSERT INTO addresses (id, address, surge_address_id) VALUES
+            (1, 'alice@tenant.test', '00000000-0000-0000-0000-000000000011'),
+            (2, 'bob@tenant.test', '00000000-0000-0000-0000-000000000012');
+        INSERT INTO users (id, identity_id, directory_id, address_id) VALUES
+            (1, '00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000001', 1),
+            (2, '00000000-0000-0000-0000-000000000022', '00000000-0000-0000-0000-000000000002', 2);
+        INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash, is_active) VALUES
+            (1, 'one', '00000000-0000-0000-0000-000000000001', '{}', true),
+            (2, 'two', '00000000-0000-0000-0000-000000000002', '{}', true),
+            (3, 'off', '00000000-0000-0000-0000-000000000003', '{}', false);",
+        receivers::hash_token("token-one"),
+        receivers::hash_token("token-two"),
+        receivers::hash_token("token-off"),
+    ))
+    .await
+    .unwrap();
+    let baseline = AtomicUsize::load(&surge_hits, Ordering::SeqCst);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/internal/mail/inbound",
+        listener.local_addr().unwrap()
+    );
+    let app = crate::routes::router().with_state(state.clone());
+    let api = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let post = |token: &'static str, raw: &'static str| {
+        state
+            .http
+            .post(&url)
+            .bearer_auth(token)
+            .header("content-type", "message/rfc822")
+            .body(raw)
+            .send()
+    };
+
+    for token in ["unknown-token", "token-off"] {
+        assert_eq!(
+            post(token, "To: alice@tenant.test\r\n\r\nbody")
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED,
+            "{token} was accepted"
+        );
+    }
+
+    // The same message reaches both receivers: each delivers only into its own
+    // directory, whichever recipients the message names.
+    let shared = "From: sender@example.test\r\nTo: alice@tenant.test\r\nCc: bob@tenant.test\r\nSubject: both\r\n\r\nbody";
+    let stray = "From: sender@example.test\r\nTo: bob@tenant.test\r\nSubject: stray\r\n\r\nbody";
+    for (token, raw) in [
+        ("token-one", shared),
+        ("token-two", shared),
+        ("token-one", stray),
+    ] {
+        assert_eq!(post(token, raw).await.unwrap().status(), StatusCode::OK);
+    }
+    let rows = raw_inbound_mails::table
+        .order(raw_inbound_mails::id.asc())
+        .select((raw_inbound_mails::id, raw_inbound_mails::receiver_id))
+        .load::<(i64, Option<i64>)>(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|(_, receiver)| *receiver)
+            .collect::<Vec<_>>(),
+        [Some(1), Some(2), Some(1)]
+    );
+
+    // Processing is spawned by the route; wait until each row settles.
+    let mut settled = Vec::new();
+    for (id, _) in &rows {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let (processed, error) = raw_inbound_mails::table
+                .find(id)
+                .select((raw_inbound_mails::processed_at, raw_inbound_mails::error))
+                .first::<(Option<chrono::DateTime<chrono::Utc>>, Option<String>)>(&mut conn)
+                .await
+                .unwrap();
+            if processed.is_some() {
+                settled.push(error);
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "mail {id} never settled"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+    assert_eq!(settled[0], None);
+    assert_eq!(settled[1], None);
+    assert!(
+        settled[2]
+            .as_deref()
+            .is_some_and(|e| e.contains("directory")),
+        "delivered across directories: {:?}",
+        settled[2]
+    );
+
+    let mut delivered = Vec::new();
+    for (mail_id, _) in &rows {
+        delivered.push(
+            message_mailboxes::table
+                .inner_join(messages::table)
+                .inner_join(mailboxes::table)
+                .filter(messages::raw_inbound_mail_id.eq(mail_id))
+                .select(mailboxes::address_id)
+                .load::<i64>(&mut conn)
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(delivered, [vec![1], vec![2], vec![]]);
+
+    assert_eq!(
+        AtomicUsize::load(&surge_hits, Ordering::SeqCst),
+        baseline,
+        "the inbound mail path called Surge"
+    );
+    api.abort();
+    drop(conn);
     cleanup(state, admin, name, server).await;
 }

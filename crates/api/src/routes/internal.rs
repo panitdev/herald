@@ -13,9 +13,10 @@ use crate::{
 
 /// Accept a raw message from a registered receiver.
 ///
-/// The bearer token identifies *which* receiver is delivering: it is no longer
-/// a single deployment-wide secret. The resolved receiver is recorded on the
-/// raw mail row so delivery can only reach addresses bound to that receiver.
+/// The bearer token identifies *which* receiver is delivering. The resolved
+/// receiver is recorded on the raw mail row, and its directory bounds delivery:
+/// recipients are matched only against addresses held in that directory. The
+/// mail path never looks up a domain or calls Surge.
 pub async fn inbound_mail(
     State(state): State<AppState>,
     headers: HeaderMap,
