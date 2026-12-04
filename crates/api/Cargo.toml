@@ -41,5 +41,5 @@ sha2 = "0.10"
 base64 = "0.22"
 secrecy = "0.10"
 url = "2"
-surge = { git = "https://github.com/panitdev/surge", rev = "0a16b4a969119452d89c4aee3f22fd44e5c8bf84", features = ["embedded", "router"] }
+surge = { git = "https://github.com/panitdev/surge", rev = "562b347329c1d248d5ba716ea435feed9f36997c", features = ["embedded", "router"] }
 anyhow = "1"
