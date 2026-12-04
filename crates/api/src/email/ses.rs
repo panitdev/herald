@@ -114,10 +114,6 @@ fn ses_payload(email: &OutboundEmail) -> Value {
 
 #[async_trait]
 impl EmailSender for SesSender {
-    fn provider(&self) -> EmailProvider {
-        EmailProvider::Ses
-    }
-
     async fn send(&self, email: &OutboundEmail) -> Result<SendOutcome, AppError> {
         email.validate()?;
 
@@ -192,9 +188,8 @@ fn sign_request(params: &SigningParams, payload: &[u8], now: DateTime<Utc>) -> S
     );
     let signed_headers = "content-type;host;x-amz-date";
 
-    let canonical_request = format!(
-        "POST\n{PATH}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
-    );
+    let canonical_request =
+        format!("POST\n{PATH}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}");
 
     let credential_scope = format!("{datestamp}/{}/{SERVICE}/aws4_request", params.region);
     let string_to_sign = format!(
@@ -202,12 +197,8 @@ fn sign_request(params: &SigningParams, payload: &[u8], now: DateTime<Utc>) -> S
         sha256_hex(canonical_request.as_bytes())
     );
 
-    let signing_key = derive_signing_key(
-        params.secret_access_key,
-        &datestamp,
-        params.region,
-        SERVICE,
-    );
+    let signing_key =
+        derive_signing_key(params.secret_access_key, &datestamp, params.region, SERVICE);
     let signature = hex::encode(hmac_sha256(&signing_key, string_to_sign.as_bytes()));
 
     let authorization = format!(
@@ -299,19 +290,15 @@ mod tests {
         let signed = sign_request(&params, b"{}", now);
 
         assert_eq!(signed.amz_date, "20260617T120000Z");
-        assert!(signed
-            .authorization
-            .starts_with("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260617/us-east-1/ses/aws4_request"));
+        assert!(signed.authorization.starts_with(
+            "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260617/us-east-1/ses/aws4_request"
+        ));
         assert!(signed
             .authorization
             .contains("SignedHeaders=content-type;host;x-amz-date"));
 
         // Signature is a 64-char lowercase hex digest, and signing is stable.
-        let signature = signed
-            .authorization
-            .rsplit("Signature=")
-            .next()
-            .unwrap();
+        let signature = signed.authorization.rsplit("Signature=").next().unwrap();
         assert_eq!(signature.len(), 64);
         assert!(signature.chars().all(|c| c.is_ascii_hexdigit()));
 
@@ -335,6 +322,9 @@ mod tests {
         assert_eq!(payload["FromEmailAddress"], "from@example.com");
         assert_eq!(payload["Destination"]["CcAddresses"][0], "cc@example.com");
         assert_eq!(payload["ReplyToAddresses"][0], "reply@example.com");
-        assert_eq!(payload["Content"]["Simple"]["Body"]["Html"]["Data"], "<p>hi</p>");
+        assert_eq!(
+            payload["Content"]["Simple"]["Body"]["Html"]["Data"],
+            "<p>hi</p>"
+        );
     }
 }

@@ -129,8 +129,6 @@ pub struct SendOutcome {
 /// Something that can deliver an [`OutboundEmail`]. Implemented per provider.
 #[async_trait]
 pub trait EmailSender: Send + Sync {
-    fn provider(&self) -> EmailProvider;
-
     /// Deliver an email. Implementations should validate via
     /// [`OutboundEmail::validate`] before talking to the provider.
     async fn send(&self, email: &OutboundEmail) -> Result<SendOutcome, AppError>;
@@ -141,8 +139,7 @@ pub type DynEmailSender = Arc<dyn EmailSender>;
 /// Build a sender adapter from stored credentials.
 ///
 /// `config` is the non-secret provider configuration and `secret` the secret
-/// credential payload, exactly as stored on an `email_senders` row (or assembled
-/// from environment variables for the system sender).
+/// credential payload, exactly as stored on an `email_senders` row.
 pub fn build_sender(
     http: reqwest::Client,
     provider: EmailProvider,

@@ -29,7 +29,10 @@ impl ResendSender {
         }
     }
 
-    pub fn from_credentials(http: reqwest::Client, secret: Option<&Value>) -> Result<Self, AppError> {
+    pub fn from_credentials(
+        http: reqwest::Client,
+        secret: Option<&Value>,
+    ) -> Result<Self, AppError> {
         let api_key = required_secret_field(secret, "api_key")?;
         Ok(Self::new(http, api_key))
     }
@@ -46,10 +49,6 @@ fn headers(addresses: &[EmailAddress]) -> Vec<String> {
 
 #[async_trait]
 impl EmailSender for ResendSender {
-    fn provider(&self) -> EmailProvider {
-        EmailProvider::Resend
-    }
-
     async fn send(&self, email: &OutboundEmail) -> Result<SendOutcome, AppError> {
         email.validate()?;
 

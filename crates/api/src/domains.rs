@@ -102,6 +102,107 @@ async fn fetch(state: &AppState, name: &str) -> Result<Domain, AppError> {
     Ok(domain)
 }
 
+/// A domain as Surge lists it for one directory; the owner is implied.
+#[derive(Deserialize)]
+struct DirectoryDomain {
+    name: String,
+    verified_at: Option<DateTime<Utc>>,
+}
+
+/// Surge allows one domain per directory: no domains, an unverified domain,
+/// or (refusing to guess) several domains all mean "no mail domain".
+fn single_verified(directory_id: Uuid, domains: Vec<DirectoryDomain>) -> Option<String> {
+    if domains.len() > 1 {
+        tracing::warn!(%directory_id, count = domains.len(), "Surge reports several domains for one directory");
+        return None;
+    }
+    domains
+        .into_iter()
+        .next()
+        .filter(|domain| domain.verified_at.is_some())
+        .map(|domain| domain.name.to_ascii_lowercase())
+}
+
+/// The directory's mail domain: the one domain Surge reports verified for it.
+/// `None` when the directory has no domain, an unverified one, or Surge does not
+/// know the directory. A failed read is `ServiceUnavailable`.
+pub async fn directory_mail_domain(
+    state: &AppState,
+    directory_id: Uuid,
+) -> Result<Option<String>, AppError> {
+    let domains = match &state.config.surge_mode {
+        SurgeMode::Remote { url, service_token } => {
+            let mut endpoint = url::Url::parse(url)
+                .map_err(|_| AppError::BadRequest("invalid SURGE_URL".into()))?;
+            endpoint
+                .path_segments_mut()
+                .map_err(|_| AppError::BadRequest("invalid SURGE_URL".into()))?
+                .pop_if_empty()
+                .extend(["v1", "directories", &directory_id.to_string(), "domains"]);
+            let response = state
+                .http
+                .get(endpoint)
+                .bearer_auth(service_token)
+                .send()
+                .await
+                .map_err(|err| {
+                    AppError::ServiceUnavailable(format!(
+                        "Surge domain_read failed for directory {directory_id}: {err}"
+                    ))
+                })?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            response
+                .error_for_status()
+                .map_err(|err| {
+                    AppError::ServiceUnavailable(format!(
+                        "Surge domain_read failed for directory {directory_id}: {err}"
+                    ))
+                })?
+                .json::<Vec<DirectoryDomain>>()
+                .await
+                .map_err(|err| {
+                    AppError::ServiceUnavailable(format!(
+                        "Surge domain list for directory {directory_id} is unreadable: {err}"
+                    ))
+                })?
+        }
+        SurgeMode::Embedded { .. } => {
+            let embedded = state.embedded_auth.as_ref().ok_or(AppError::Internal)?;
+            match embedded.engine().list_directory_domains(directory_id).await {
+                Ok(domains) => domains
+                    .into_iter()
+                    .map(|domain| DirectoryDomain {
+                        name: domain.name,
+                        verified_at: domain.verified_at,
+                    })
+                    .collect(),
+                Err(surge::AuthError::NotFound) => return Ok(None),
+                Err(err) => {
+                    return Err(AppError::ServiceUnavailable(format!(
+                        "Surge domain read failed for directory {directory_id}: {err}"
+                    )))
+                }
+            }
+        }
+        // The test provider's fixed session directory owns its fixed domain.
+        #[cfg(feature = "test-provider")]
+        SurgeMode::Test => {
+            let fixture = surge::TestConfig::default();
+            if directory_id == fixture.directory_id {
+                vec![DirectoryDomain {
+                    name: fixture.primary_domain,
+                    verified_at: Some(Utc::now()),
+                }]
+            } else {
+                vec![]
+            }
+        }
+    };
+    Ok(single_verified(directory_id, domains))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +219,30 @@ mod tests {
         assert!(verify(&domain, "TENANT.TEST", directory_id).is_ok());
         assert!(verify(&domain, "tenant.test", Uuid::new_v4()).is_err());
         assert!(verify(&domain, "other.test", directory_id).is_err());
+    }
+
+    #[test]
+    fn a_directory_has_a_mail_domain_only_when_its_one_domain_is_verified() {
+        let directory_id = Uuid::new_v4();
+        let domain = |name: &str, verified: bool| DirectoryDomain {
+            name: name.into(),
+            verified_at: verified.then(Utc::now),
+        };
+        assert_eq!(single_verified(directory_id, vec![]), None);
+        assert_eq!(
+            single_verified(directory_id, vec![domain("tenant.test", false)]),
+            None
+        );
+        assert_eq!(
+            single_verified(directory_id, vec![domain("Tenant.Test", true)]),
+            Some("tenant.test".into())
+        );
+        assert_eq!(
+            single_verified(
+                directory_id,
+                vec![domain("a.test", true), domain("b.test", true)]
+            ),
+            None
+        );
     }
 }

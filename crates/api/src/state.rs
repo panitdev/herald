@@ -2,8 +2,8 @@ use axum::extract::FromRef;
 use std::sync::Arc;
 
 use crate::{
-    blob_store::BlobStore, config::Config, db::DbPool, email::DynEmailSender, ids::IdGen,
-    realtime::RealtimeHub, worker_client::InboundWorkerFactory,
+    blob_store::BlobStore, config::Config, db::DbPool, ids::IdGen, realtime::RealtimeHub,
+    worker_client::InboundWorkerFactory,
 };
 
 #[derive(Clone)]
@@ -17,9 +17,6 @@ pub struct AppState {
     /// own endpoint and credential.
     pub workers: Arc<dyn InboundWorkerFactory>,
     pub realtime: RealtimeHub,
-    /// Shared email sender built from the environment, if configured. Used as a
-    /// fallback when a user has no sender of their own.
-    pub system_email: Option<DynEmailSender>,
     /// Surge session/identity provider (remote — talks to `surge-server` over HTTP).
     pub auth: Arc<dyn surge::AuthProvider>,
     /// Embedded domain reads use Surge's public API, just like remote reads.

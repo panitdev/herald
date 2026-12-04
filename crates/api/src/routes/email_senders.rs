@@ -52,11 +52,10 @@ pub struct TestSendResponse {
     message_id: Option<String>,
 }
 
-/// Send a test email, resolving the sender from the caller's sending domain.
+/// Send a test email through the caller's directory sender.
 ///
-/// This exercises the full abstraction: domain-aware sender resolution across
-/// the user's own and system senders, with the environment system sender as a
-/// fallback. Delivery errors from the provider are surfaced to the caller.
+/// `from` must be on the directory's mail domain. Delivery errors from the
+/// provider are surfaced to the caller.
 pub async fn send_test_email(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,

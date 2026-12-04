@@ -131,7 +131,8 @@ struct AddressResponse {
     id: String,
     address: String,
     created_at: String,
-    /// Sender unit used when sending from this address.
+    /// Sender unit bound to this address. Sending ignores it and always uses
+    /// the directory's sender.
     sender_id: Option<String>,
 }
 

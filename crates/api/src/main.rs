@@ -29,10 +29,8 @@ mod state;
 mod worker_client;
 
 use blob_store::{DynBlobStore, FsBlobStore};
-use config::{Config, SystemEmailConfig};
-use email::{build_sender, DynEmailSender, EmailProvider};
+use config::Config;
 use mail::{ingest_raw_mail, process_inbound_mail};
-use serde_json::json;
 use state::AppState;
 use worker_client::{HttpWorkerFactory, InboundWorkerFactory};
 
@@ -77,8 +75,6 @@ async fn main() {
 
     let workers: Arc<dyn InboundWorkerFactory> = Arc::new(HttpWorkerFactory::new(http.clone()));
 
-    let system_email = build_system_email_sender(&config, &http);
-
     let auth_setup = build_auth(&config).await;
 
     let state = AppState {
@@ -89,7 +85,6 @@ async fn main() {
         blob_store,
         workers,
         realtime: realtime::RealtimeHub::default(),
-        system_email,
         auth: auth_setup.provider,
         embedded_auth: auth_setup.embedded,
     };
@@ -273,44 +268,6 @@ fn browser_config(
         browser_public_origin: None,
         multi_account: true,
         maintenance_interval: None,
-    }
-}
-
-/// Build the optional shared email sender from environment configuration.
-fn build_system_email_sender(config: &Config, http: &reqwest::Client) -> Option<DynEmailSender> {
-    let system = config.system_email.as_ref()?;
-    let (provider, sender_config, secret) = match system {
-        SystemEmailConfig::Resend { api_key } => (
-            EmailProvider::Resend,
-            json!({}),
-            json!({ "api_key": api_key }),
-        ),
-        SystemEmailConfig::Ses {
-            region,
-            access_key_id,
-            secret_access_key,
-        } => (
-            EmailProvider::Ses,
-            json!({ "region": region }),
-            json!({
-                "access_key_id": access_key_id,
-                "secret_access_key": secret_access_key,
-            }),
-        ),
-    };
-
-    match build_sender(http.clone(), provider, &sender_config, Some(&secret)) {
-        Ok(sender) => {
-            tracing::info!(
-                provider = provider.as_str(),
-                "system email sender configured"
-            );
-            Some(sender)
-        }
-        Err(error) => {
-            tracing::warn!(error = %error, "failed to build system email sender");
-            None
-        }
     }
 }
 

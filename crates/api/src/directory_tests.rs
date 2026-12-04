@@ -11,7 +11,7 @@ use crate::{
     state::AppState,
 };
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::get,
     Json, Router,
@@ -48,6 +48,22 @@ async fn scratch() -> (
         assert_eq!(headers.get("authorization").unwrap(), "Bearer domain-reader");
         let (status, body) = reply.read().await.clone();
         (status, Json(body))
+    }))
+    // The same single domain, listed by its owning directory. A non-OK reply
+    // fails the listing too (404 reads as an unknown directory).
+    .route("/v1/directories/{id}/domains", get(|State(reply): State<Arc<RwLock<(StatusCode, Value)>>>, Path(id): Path<Uuid>, headers: HeaderMap| async move {
+        assert_eq!(headers.get("authorization").unwrap(), "Bearer domain-reader");
+        let (status, body) = reply.read().await.clone();
+        if status != StatusCode::OK {
+            return (status, Json(json!({})));
+        }
+        let owned = body["directory_id"].as_str() == Some(id.to_string().as_str());
+        let listed = if owned {
+            json!([{"name": body["name"], "verified_at": body["verified_at"]}])
+        } else {
+            json!([])
+        };
+        (status, Json(listed))
     })).fallback(|| async { StatusCode::NOT_FOUND }).with_state(reply.clone())
         .layer(axum::middleware::from_fn(move |request: axum::extract::Request, next: axum::middleware::Next| {
             counter.fetch_add(1, Ordering::SeqCst);
@@ -90,7 +106,6 @@ async fn scratch() -> (
         cors_origins: vec!["http://localhost:3000".into()],
         snowflake_machine_id: 1,
         snowflake_node_id: 1,
-        system_email: None,
     };
     let http = reqwest::Client::new();
     let auth = surge::remote(surge::RemoteConfig {
@@ -114,7 +129,6 @@ async fn scratch() -> (
         embedded_auth: None,
         ids: crate::ids::IdGen::new(1, 1),
         realtime: Default::default(),
-        system_email: None,
     };
     {
         let mut conn = state.db.get().await.unwrap();
@@ -195,9 +209,17 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
                 Err(AppError::Forbidden(_))
             ));
         }
+        // Sending uses only the directory's sender: a binding to another
+        // directory's sender is ignored rather than honored.
+        assert!(
+            registry::resolve_sender_for_address(&state, 1, "alice@tenant.test")
+                .await
+                .is_ok()
+        );
+        // Surge verifies no domain for the other directory, so it cannot send.
         assert!(matches!(
-            registry::resolve_sender_for_address(&state, 1, "alice@tenant.test").await,
-            Err(AppError::Forbidden(_))
+            registry::resolve_sender_for_address(&state, 2, "bob@other.test").await,
+            Err(AppError::BadRequest(message)) if message.contains("no verified mail domain")
         ));
         let user = users::table
             .find(1)
@@ -515,15 +537,6 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
     let (mut state, admin, name, server, reply, _) = scratch().await;
     let worker = Arc::new(MockWorkerClient::new());
     state.workers = Arc::new(Factory(worker.clone()));
-    state.system_email = Some(
-        crate::email::build_sender(
-            state.http.clone(),
-            crate::email::EmailProvider::Resend,
-            &json!({}),
-            Some(&json!({"api_key":"test-key"})),
-        )
-        .unwrap(),
-    );
     let receiver = receivers::ensure_system_receiver_with_dns(&state, &TestDns(true))
         .await
         .unwrap();
@@ -542,14 +555,22 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
             .get_result::<i64>(&mut conn)
             .await
             .unwrap();
+        conn.batch_execute(
+            "INSERT INTO email_senders (id, display_name, directory_id, provider, secret) VALUES
+            (1, 'sender', '00000000-0000-0000-0000-000000000001', 'resend', '{\"api_key\":\"test-key\"}');",
+        )
+        .await
+        .unwrap();
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
         assert!(registry::resolve_sender(&state, 1, Some("tenant.test"))
             .await
             .is_ok());
         assert!(registry::resolve_sender(&state, 1, Some("other.test"))
             .await
             .is_err());
-        // An MX-ready deployment cannot bypass failed outbound records through
-        // its environment sender.
+        // An MX-ready deployment cannot send while its outbound records fail.
         diesel::update(crate::schema::mail_domains::table.find("tenant.test"))
             .set(crate::schema::mail_domains::records.eq(json!([mail_records()[0].clone()])))
             .execute(&mut conn)
@@ -691,6 +712,94 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
                 .unwrap(),
             1
         );
+    }
+    cleanup(state, admin, name, server).await;
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
+async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
+    let (state, admin, name, server, reply, _) = scratch().await;
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute(
+            "INSERT INTO addresses (id, address, surge_address_id) VALUES
+            (1, 'alice@tenant.test', '00000000-0000-0000-0000-000000000011');
+            INSERT INTO users (id, identity_id, directory_id, address_id) VALUES
+            (1, '00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000001', 1);",
+        )
+        .await
+        .unwrap();
+        let send = |from: &'static str| {
+            let state = state.clone();
+            async move {
+                registry::resolve_sender_for_address(&state, 1, from)
+                    .await
+                    .map(|_| ())
+            }
+        };
+        let refused = |result: Result<(), AppError>, expected: &str| match result {
+            Err(AppError::BadRequest(message)) => assert!(
+                message.contains(expected),
+                "expected `{expected}`, got `{message}`"
+            ),
+            other => panic!("expected `{expected}`, got {other:?}"),
+        };
+
+        // No sender: the directory cannot send, and nothing else stands in.
+        refused(send("alice@tenant.test").await, "no active email sender");
+        conn.batch_execute(
+            "INSERT INTO email_senders (id, display_name, directory_id, provider, secret) VALUES
+            (1, 'sender', '00000000-0000-0000-0000-000000000001', 'resend', '{\"api_key\":\"key\"}');",
+        )
+        .await
+        .unwrap();
+        assert!(send("alice@tenant.test").await.is_ok());
+        assert!(send(" Alice@Tenant.Test ").await.is_ok());
+        // From must be on the directory's domain.
+        refused(
+            send("alice@other.test").await,
+            "only sends from `tenant.test`",
+        );
+        refused(send("alice").await, "only sends from `tenant.test`");
+        diesel::update(crate::schema::email_senders::table.find(1))
+            .set(crate::schema::email_senders::is_active.eq(false))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        refused(send("alice@tenant.test").await, "no active email sender");
+        diesel::update(crate::schema::email_senders::table.find(1))
+            .set(crate::schema::email_senders::is_active.eq(true))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+
+        // Surge is read live: the domain stops counting the moment Surge
+        // reports it unverified, owned elsewhere, or the directory unknown.
+        let verified = reply.read().await.clone();
+        for response in [
+            (
+                StatusCode::OK,
+                json!({"name":"tenant.test","directory_id":DEFAULT_DIRECTORY_ID,"verified_at":null}),
+            ),
+            (
+                StatusCode::OK,
+                json!({"name":"tenant.test","directory_id":Uuid::new_v4(),"verified_at":"2026-12-01T00:00:00Z"}),
+            ),
+            (StatusCode::NOT_FOUND, json!({})),
+        ] {
+            *reply.write().await = response;
+            refused(send("alice@tenant.test").await, "no verified mail domain");
+        }
+        for status in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::FORBIDDEN] {
+            *reply.write().await = (status, json!({}));
+            assert!(matches!(
+                send("alice@tenant.test").await,
+                Err(AppError::ServiceUnavailable(_))
+            ));
+        }
+        *reply.write().await = verified;
+        assert!(send("alice@tenant.test").await.is_ok());
     }
     cleanup(state, admin, name, server).await;
 }
