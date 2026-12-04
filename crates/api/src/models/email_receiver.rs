@@ -19,8 +19,6 @@ use crate::schema::email_receivers;
 pub struct EmailReceiverRecord {
     pub id: i64,
     pub display_name: String,
-    /// Domain this receiver accepts mail for; `None` means unpinned.
-    pub mail_domain: Option<String>,
     /// Non-secret configuration, notably `worker_url`.
     pub config: Value,
     /// Secret configuration, notably `worker_token`. Never serialised.
@@ -60,7 +58,6 @@ pub struct NewEmailReceiver<'a> {
     pub id: i64,
     pub directory_id: uuid::Uuid,
     pub display_name: &'a str,
-    pub mail_domain: Option<&'a str>,
     pub config: Value,
     pub secret: Option<Value>,
     pub inbound_token_hash: &'a str,

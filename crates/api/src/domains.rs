@@ -30,6 +30,17 @@ pub async fn require_verified(
     name: &str,
     directory_id: Uuid,
 ) -> Result<(), AppError> {
+    verify(&fetch(state, name).await?, name, directory_id)
+}
+
+/// The directory Surge reports as the verified owner of `name`.
+pub async fn verified_owner(state: &AppState, name: &str) -> Result<Uuid, AppError> {
+    let domain = fetch(state, name).await?;
+    verify(&domain, name, domain.directory_id)?;
+    Ok(domain.directory_id)
+}
+
+async fn fetch(state: &AppState, name: &str) -> Result<Domain, AppError> {
     let name = name.to_ascii_lowercase();
     let domain = match &state.config.surge_mode {
         SurgeMode::Remote { url, service_token } => {
@@ -55,7 +66,7 @@ pub async fn require_verified(
                 .error_for_status()
                 .map_err(|err| {
                     AppError::ServiceUnavailable(format!(
-                        "Surge domain_read failed for {name} (directory {directory_id}): {err}"
+                        "Surge domain_read failed for {name}: {err}"
                     ))
                 })?
                 .json::<Domain>()
@@ -88,7 +99,7 @@ pub async fn require_verified(
             verified_at: Some(Utc::now()),
         },
     };
-    verify(&domain, &name, directory_id)
+    Ok(domain)
 }
 
 #[cfg(test)]

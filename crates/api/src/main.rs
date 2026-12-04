@@ -40,6 +40,11 @@ pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
 #[tokio::main]
 async fn main() {
+    // Refuse stale operator invocations rather than starting a second server.
+    if std::env::args().len() > 1 {
+        panic!("herald-api takes no arguments; bind-mail-domain was removed");
+    }
+
     dotenvy::dotenv().ok();
 
     tracing_subscriber::registry()
@@ -89,19 +94,6 @@ async fn main() {
         embedded_auth: auth_setup.embedded,
     };
 
-    // Operator-only command, using deployment credentials, never session claims.
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if !args.is_empty() {
-        if args.len() != 4 || args[0] != "bind-mail-domain" {
-            panic!("usage: herald-api bind-mail-domain <receiver|sender> <id> <domain>");
-        }
-        let id = args[2].parse().expect("unit id must be an integer");
-        mail_domains::bind(&state, &args[1], id, &args[3], &mail_domains::SystemDns)
-            .await
-            .expect("failed to bind mail domain");
-        return;
-    }
-
     // The deployment-wide receiver must exist before anything replays mail:
     // legacy raw rows and the bundled Cloudflare worker both resolve to it.
     // Fatal like migrations: without it, legacy mail and the bundled worker have
@@ -111,7 +103,7 @@ async fn main() {
         .expect("failed to provision the system email receiver");
     tracing::info!(
         receiver_id = system_receiver.id,
-        mail_domain = ?system_receiver.mail_domain,
+        directory_id = %system_receiver.directory_id,
         is_active = system_receiver.is_active,
         "system email receiver provisioned"
     );

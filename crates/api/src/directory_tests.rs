@@ -164,14 +164,19 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
             assert_eq!(sender_rows.len(), 1);
             assert_eq!(receiver_rows[0].id, user_id);
             assert_eq!(sender_rows[0].id, user_id);
-            receivers::require_member(&mut conn, &receiver_rows[0], user_id)
+            crate::directories::require_member(&mut conn, receiver_rows[0].directory_id, user_id)
                 .await
                 .unwrap();
             registry::require_member(&mut conn, &sender_rows[0], user_id)
                 .await
                 .unwrap();
             assert!(matches!(
-                receivers::require_member(&mut conn, &receiver_rows[0], 3 - user_id).await,
+                crate::directories::require_member(
+                    &mut conn,
+                    receiver_rows[0].directory_id,
+                    3 - user_id
+                )
+                .await,
                 Err(AppError::Forbidden(_))
             ));
             assert!(matches!(
@@ -284,20 +289,12 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
             StatusCode::OK,
             json!({"name":"tenant.test", "directory_id":DEFAULT_DIRECTORY_ID, "verified_at":"2026-12-01T00:00:00Z"}),
         );
-        conn.batch_execute(
-            "INSERT INTO addresses (id, address, surge_address_id) VALUES
-            (1, 'alice@tenant.test', '00000000-0000-0000-0000-000000000011'),
-            (2, 'bob@other.test', '00000000-0000-0000-0000-000000000012');",
-        )
-        .await
-        .unwrap();
         let token_hash = receivers::hash_token(&state.config.internal_secret);
         diesel::insert_into(email_receivers::table)
             .values(&crate::models::email_receiver::NewEmailReceiver {
                 id: 900,
                 directory_id: DEFAULT_DIRECTORY_ID,
                 display_name: "Existing deployment receiver",
-                mail_domain: Some("tenant.test"),
                 config: json!({}),
                 secret: None,
                 inbound_token_hash: &token_hash,
@@ -329,14 +326,20 @@ async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
         let mut ordinary = repeated.clone();
         ordinary.inbound_token_hash = "ordinary".into();
         assert!(!receivers::is_system(&state, &ordinary));
-        use crate::schema::addresses;
-        let bindings = addresses::table
-            .order(addresses::id)
-            .select(addresses::receiver_id)
-            .load::<Option<i64>>(&mut conn)
+        // One receiver per directory: a second one is refused by the schema.
+        assert!(diesel::insert_into(email_receivers::table)
+            .values(&crate::models::email_receiver::NewEmailReceiver {
+                id: 901,
+                directory_id: DEFAULT_DIRECTORY_ID,
+                display_name: "Second receiver",
+                config: json!({}),
+                secret: None,
+                inbound_token_hash: "second",
+                inbound_token_hint: "second",
+            })
+            .execute(&mut conn)
             .await
-            .unwrap();
-        assert_eq!(bindings, vec![Some(first.id), None]);
+            .is_err());
         let mut rotated = state.clone();
         rotated.config.internal_secret = "rotated-worker-token".into();
         assert_eq!(
@@ -390,82 +393,61 @@ impl crate::mail_domains::Dns for TestDns {
     }
 }
 
+async fn active(conn: &mut AsyncPgConnection, id: i64) -> (bool, bool) {
+    use crate::schema::email_senders;
+    (
+        email_receivers::table
+            .find(id)
+            .select(email_receivers::is_active)
+            .first::<bool>(conn)
+            .await
+            .unwrap(),
+        email_senders::table
+            .find(id)
+            .select(email_senders::is_active)
+            .first::<bool>(conn)
+            .await
+            .unwrap(),
+    )
+}
+
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
-async fn domain_binding_and_reconciliation_require_surge_and_mail_dns() {
-    use crate::{mail_domains, schema::email_senders};
+async fn units_serve_their_directorys_surge_domain_once_mail_dns_passes() {
+    use crate::mail_domains;
     let (state, admin, name, server, reply) = scratch().await;
     {
         let mut conn = state.db.get().await.unwrap();
-        conn.batch_execute("INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash) VALUES
-            (1, 'receiver', '00000000-0000-0000-0000-000000000001', 'token');
+        conn.batch_execute(
+            "INSERT INTO directories (id) VALUES ('00000000-0000-0000-0000-000000000002');
+            INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash) VALUES
+            (1, 'receiver', '00000000-0000-0000-0000-000000000001', 'token'),
+            (2, 'other', '00000000-0000-0000-0000-000000000002', 'other');
             INSERT INTO email_senders (id, display_name, directory_id, provider) VALUES
-            (1, 'sender', '00000000-0000-0000-0000-000000000001', 'resend');").await.unwrap();
-        let verified = reply.read().await.1.clone();
-        for invalid in [
-            json!({"name":"tenant.test","directory_id":DEFAULT_DIRECTORY_ID,"verified_at":null}),
-            json!({"name":"tenant.test","directory_id":Uuid::new_v4(),"verified_at":"2026-12-01T00:00:00Z"}),
+            (1, 'sender', '00000000-0000-0000-0000-000000000001', 'resend'),
+            (2, 'other', '00000000-0000-0000-0000-000000000002', 'resend');",
+        )
+        .await
+        .unwrap();
+        // One receiver and one sender per directory.
+        for sql in [
+            "INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash) VALUES (3, 'extra', '00000000-0000-0000-0000-000000000001', 'extra')",
+            "INSERT INTO email_senders (id, display_name, directory_id, provider) VALUES (3, 'extra', '00000000-0000-0000-0000-000000000001', 'resend')",
         ] {
-            reply.write().await.1 = invalid;
-            for unit in ["receiver", "sender"] {
-                assert!(matches!(
-                    mail_domains::bind(&state, unit, 1, "tenant.test", &TestDns(true)).await,
-                    Err(AppError::Forbidden(_))
-                ));
-            }
+            assert!(conn.batch_execute(sql).await.is_err(), "accepted: {sql}");
         }
-        assert_eq!(
-            email_receivers::table
-                .find(1)
-                .select(email_receivers::mail_domain)
-                .first::<Option<String>>(&mut conn)
-                .await
-                .unwrap(),
-            None
-        );
-        assert_eq!(
-            email_senders::table
-                .find(1)
-                .select(email_senders::mail_domain)
-                .first::<Option<String>>(&mut conn)
-                .await
-                .unwrap(),
-            None
-        );
-        reply.write().await.1 = verified.clone();
+        let verified = reply.read().await.1.clone();
         // Verified ownership alone cannot activate mail units.
-        for unit in ["receiver", "sender"] {
-            mail_domains::bind(&state, unit, 1, "TENANT.TEST.", &TestDns(false))
-                .await
-                .unwrap();
-        }
-        assert!(!email_receivers::table
-            .find(1)
-            .select(email_receivers::is_active)
-            .first::<bool>(&mut conn)
+        mail_domains::reconcile(&state, &TestDns(false))
             .await
-            .unwrap());
-        assert!(!email_senders::table
-            .find(1)
-            .select(email_senders::is_active)
-            .first::<bool>(&mut conn)
-            .await
-            .unwrap());
+            .unwrap();
+        assert_eq!(active(&mut conn, 1).await, (false, false));
         mail_domains::reconcile(&state, &TestDns(true))
             .await
             .unwrap();
-        assert!(email_receivers::table
-            .find(1)
-            .select(email_receivers::is_active)
-            .first::<bool>(&mut conn)
-            .await
-            .unwrap());
-        assert!(email_senders::table
-            .find(1)
-            .select(email_senders::is_active)
-            .first::<bool>(&mut conn)
-            .await
-            .unwrap());
+        assert_eq!(active(&mut conn, 1).await, (true, true));
+        // The other directory owns no verified domain, so its units stay down.
+        assert_eq!(active(&mut conn, 2).await, (false, false));
         for response in [
             (StatusCode::NOT_FOUND, json!({})),
             (
@@ -482,56 +464,23 @@ async fn domain_binding_and_reconciliation_require_surge_and_mail_dns() {
             mail_domains::reconcile(&state, &TestDns(true))
                 .await
                 .unwrap();
-            assert!(!email_receivers::table
-                .find(1)
-                .select(email_receivers::is_active)
-                .first::<bool>(&mut conn)
-                .await
-                .unwrap());
-            assert!(!email_senders::table
-                .find(1)
-                .select(email_senders::is_active)
-                .first::<bool>(&mut conn)
-                .await
-                .unwrap());
+            assert_eq!(active(&mut conn, 1).await, (false, false));
             *reply.write().await = (StatusCode::OK, verified.clone());
             mail_domains::reconcile(&state, &TestDns(true))
                 .await
                 .unwrap();
+            assert_eq!(active(&mut conn, 1).await, (true, true));
         }
-        mail_domains::reconcile(&state, &TestDns(false))
-            .await
-            .unwrap();
-        assert!(!email_receivers::table
-            .find(1)
-            .select(email_receivers::is_active)
-            .first::<bool>(&mut conn)
-            .await
-            .unwrap());
-        // An explicit operator disable survives successful reconciliation.
-        diesel::update(email_senders::table.find(1))
-            .set((
-                email_senders::is_active.eq(false),
-                email_senders::domain_disabled.eq(false),
-            ))
-            .execute(&mut conn)
-            .await
-            .unwrap();
+        // Surge moving the domain to another directory moves liveness with it.
+        *reply.write().await = (
+            StatusCode::OK,
+            json!({"name":"tenant.test","directory_id":"00000000-0000-0000-0000-000000000002","verified_at":"2026-12-01T00:00:00Z"}),
+        );
         mail_domains::reconcile(&state, &TestDns(true))
             .await
             .unwrap();
-        assert!(email_receivers::table
-            .find(1)
-            .select(email_receivers::is_active)
-            .first::<bool>(&mut conn)
-            .await
-            .unwrap());
-        assert!(!email_senders::table
-            .find(1)
-            .select(email_senders::is_active)
-            .first::<bool>(&mut conn)
-            .await
-            .unwrap());
+        assert_eq!(active(&mut conn, 1).await, (false, false));
+        assert_eq!(active(&mut conn, 2).await, (true, true));
     }
     cleanup(state, admin, name, server).await;
 }
@@ -541,7 +490,7 @@ async fn domain_binding_and_reconciliation_require_surge_and_mail_dns() {
 async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverification() {
     use crate::{
         mail_domains,
-        schema::{addresses, mailboxes, messages, raw_inbound_mails},
+        schema::{mailboxes, messages, raw_inbound_mails},
         worker_client::{
             InboundWorkerClient, InboundWorkerFactory, MockWorkerClient, WorkerEndpoint,
         },
@@ -574,11 +523,6 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
             (1, 'alice@tenant.test', '00000000-0000-0000-0000-000000000011');
             INSERT INTO users (id, identity_id, directory_id, address_id) VALUES
             (1, '00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000001', 1);").await.unwrap();
-        diesel::update(addresses::table.find(1))
-            .set(addresses::receiver_id.eq(receiver.id))
-            .execute(&mut conn)
-            .await
-            .unwrap();
         crate::mailboxes::ensure_system_mailboxes(&mut conn, &state.ids, 1)
             .await
             .unwrap();
@@ -691,6 +635,43 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
         );
         assert!(worker.list_unprocessed().await.unwrap().is_empty());
         crate::recover_from_r2(state.clone()).await;
+        assert_eq!(
+            messages::table
+                .count()
+                .get_result::<i64>(&mut conn)
+                .await
+                .unwrap(),
+            1
+        );
+        // The receiver delivers only into its own directory, even to an
+        // address on its domain held by another directory's user.
+        conn.batch_execute("INSERT INTO directories (id) VALUES ('00000000-0000-0000-0000-000000000002');
+            INSERT INTO addresses (id, address, surge_address_id) VALUES
+            (2, 'bob@tenant.test', '00000000-0000-0000-0000-000000000012');
+            INSERT INTO users (id, identity_id, directory_id, address_id) VALUES
+            (2, '00000000-0000-0000-0000-000000000022', '00000000-0000-0000-0000-000000000002', 2);").await.unwrap();
+        worker.seed(
+            "inbound/other-directory.eml",
+            bytes::Bytes::from_static(b"From: sender@example.test\r\nTo: bob@tenant.test\r\nSubject: wrong directory\r\n\r\nbody"),
+        );
+        crate::recover_from_r2(state.clone()).await;
+        let other = raw_inbound_mails::table
+            .filter(raw_inbound_mails::id.ne(id))
+            .select(raw_inbound_mails::id)
+            .first::<i64>(&mut conn)
+            .await
+            .unwrap();
+        crate::mail::process_inbound_mail(state.clone(), other).await;
+        let error = raw_inbound_mails::table
+            .find(other)
+            .select(raw_inbound_mails::error)
+            .first::<Option<String>>(&mut conn)
+            .await
+            .unwrap();
+        assert!(
+            error.is_some_and(|e| e.contains("directory")),
+            "delivered across directories"
+        );
         assert_eq!(
             messages::table
                 .count()

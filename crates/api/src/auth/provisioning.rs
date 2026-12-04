@@ -95,7 +95,7 @@ pub(super) async fn resolve_user(
         if let Some(user) = lookup(conn, session.identity_id).await? {
             return verify(user, session);
         }
-        let (_, domain) = session.address.split_once('@')
+        session.address.split_once('@')
             .filter(|(local, domain)| !local.is_empty() && !domain.is_empty() && !domain.contains('@'))
             .ok_or_else(|| AppError::Unauthorized("session has no valid mail address".into()))?;
 
@@ -107,14 +107,12 @@ pub(super) async fn resolve_user(
 
         // Never overwrite a Surge ID on conflict: a reused name must not grant
         // access to the mailbox belonging to its previous address ID.
-        let address = sql_query("INSERT INTO addresses (id, address, surge_address_id, receiver_id)
-            VALUES ($1, $2, $3, (SELECT id FROM email_receivers
-                WHERE directory_id = $4 AND lower(mail_domain) = lower($5) AND is_active LIMIT 1))
-            ON CONFLICT (address) DO UPDATE SET receiver_id = EXCLUDED.receiver_id
+        let address = sql_query("INSERT INTO addresses (id, address, surge_address_id)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (address) DO UPDATE SET surge_address_id = EXCLUDED.surge_address_id
             WHERE addresses.surge_address_id = EXCLUDED.surge_address_id RETURNING id")
             .bind::<BigInt, _>(ids.next()).bind::<Text, _>(session.address.to_lowercase())
-            .bind::<SqlUuid, _>(session.address_id).bind::<SqlUuid, _>(session.directory_id)
-            .bind::<Text, _>(domain).get_result::<AddressId>(conn).await.optional()
+            .bind::<SqlUuid, _>(session.address_id).get_result::<AddressId>(conn).await.optional()
             .map_err(|err| AppError::db(err, "auth.resolve_user.ensure_address"))?
             .ok_or_else(|| {
                 tracing::warn!(identity_id = %session.identity_id, address_id = %session.address_id,
@@ -190,7 +188,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
-    async fn provisions_session_address_and_directory_receiver_and_is_idempotent() {
+    async fn provisions_session_address_and_is_idempotent() {
         let (admin, mut conn, name) = scratch().await;
         let session = session();
         let ids = IdGen::new(1, 1);
@@ -199,9 +197,6 @@ mod tests {
             .execute(&mut conn)
             .await
             .unwrap();
-        sql_query("INSERT INTO email_receivers (id, directory_id, display_name, mail_domain, inbound_token_hash)
-            VALUES (1, $1, 'tenant', 'tenant.test', 'test-token')")
-            .bind::<SqlUuid, _>(session.directory_id).execute(&mut conn).await.unwrap();
         sql_query("INSERT INTO addresses (id, address, surge_address_id) VALUES (101, $1, $2)")
             .bind::<Text, _>(&session.address)
             .bind::<SqlUuid, _>(session.address_id)
@@ -213,17 +208,6 @@ mod tests {
         assert_eq!(first.display_name, session.display_name);
         let repeated = resolve_user(&mut conn, &ids, &session).await.unwrap();
         assert_eq!(first.id, repeated.id);
-        let address = sql_query(
-            "SELECT a.receiver_id AS id FROM addresses a JOIN users u ON u.address_id = a.id
-            WHERE u.identity_id = $1 AND u.directory_id = $2 AND a.surge_address_id = $3",
-        )
-        .bind::<SqlUuid, _>(session.identity_id)
-        .bind::<SqlUuid, _>(session.directory_id)
-        .bind::<SqlUuid, _>(session.address_id)
-        .get_result::<AddressId>(&mut conn)
-        .await
-        .unwrap();
-        assert_eq!(address.id, 1);
         let existing = sql_query("SELECT address_id AS id FROM users WHERE id = $1")
             .bind::<BigInt, _>(first.id)
             .get_result::<AddressId>(&mut conn)
@@ -273,12 +257,10 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
-    async fn never_binds_a_receiver_in_another_directory_and_handles_concurrent_logins() {
+    async fn handles_concurrent_logins() {
         let (admin, mut conn, name) = scratch().await;
         let session = session();
         let ids = IdGen::new(1, 1);
-        conn.batch_execute("INSERT INTO email_receivers (id, directory_id, display_name, mail_domain, inbound_token_hash)
-            VALUES (1, '00000000-0000-0000-0000-000000000001', 'other directory', 'tenant.test', 'test-token')").await.unwrap();
         let base = std::env::var("DATABASE_URL").unwrap();
         let mut url = url::Url::parse(&base).unwrap();
         url.set_path(&format!("/{name}"));
@@ -288,11 +270,11 @@ mod tests {
             resolve_user(&mut second, &ids, &session)
         );
         assert_eq!(first.unwrap().id, raced.unwrap().id);
-        let unbound = sql_query("SELECT count(*) AS id FROM addresses WHERE receiver_id IS NULL")
+        let addresses = sql_query("SELECT count(*) AS id FROM addresses")
             .get_result::<AddressId>(&mut conn)
             .await
             .unwrap();
-        assert_eq!(unbound.id, 1);
+        assert_eq!(addresses.id, 1);
         drop(second);
         cleanup(admin, conn, name).await;
     }

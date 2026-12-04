@@ -20,8 +20,6 @@ pub struct EmailSenderRecord {
     /// Provider adapter selector: `resend` | `ses`.
     pub provider: String,
     pub display_name: String,
-    /// Domain this sender may send from; `None` means unpinned.
-    pub mail_domain: Option<String>,
     pub from_address: Option<String>,
     /// Non-secret provider configuration (e.g. SES region).
     pub config: Value,
@@ -41,7 +39,6 @@ pub struct NewEmailSender<'a> {
     pub directory_id: uuid::Uuid,
     pub provider: &'a str,
     pub display_name: &'a str,
-    pub mail_domain: Option<&'a str>,
     pub from_address: Option<&'a str>,
     pub config: Value,
     pub secret: Option<Value>,

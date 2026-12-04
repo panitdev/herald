@@ -381,10 +381,9 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
             .await?
     };
 
-    // Which receiver accepted this message decides where it may be delivered.
-    // Rows ingested before receivers existed carry no id and fall back to the
-    // system receiver, which is also the only receiver allowed to deliver into
-    // addresses that are not bound to anything yet.
+    // Which receiver accepted this message decides where it may be delivered:
+    // only into its own directory. Rows ingested before receivers existed carry
+    // no id and fall back to the system receiver.
     let receiver = match mail.receiver_id {
         Some(receiver_id) => crate::receivers::load(state, receiver_id).await?,
         None => {
@@ -396,11 +395,7 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
                 })?
         }
     };
-    let receiver_id = receiver.id;
-    let receiver_domain = receiver
-        .mail_domain
-        .clone()
-        .filter(|_| crate::receivers::is_system(state, &receiver));
+    let directory_id = receiver.directory_id;
 
     if mail.processed_at.is_some() {
         cleanup_worker_staging(state, mail_id, mail.r2_key.as_deref(), &receiver).await;
@@ -432,29 +427,21 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
         let parsed = parsed.clone();
         let recipient_addresses = recipient_addresses.clone();
         Box::pin(async move {
-            let matched_addresses: Vec<Address> = addresses::table
+            // A receiver delivers only to addresses held by users of its own
+            // directory. Without this, any receiver could inject mail into any inbox.
+            let directory_addresses = users::table
+                .filter(users::directory_id.eq(directory_id))
+                .select(users::address_id);
+            let target_addresses: Vec<Address> = addresses::table
                 .filter(addresses::address.eq_any(&recipient_addresses))
+                .filter(addresses::id.eq_any(directory_addresses))
                 .select(Address::as_select())
                 .load(conn)
                 .await?;
 
-            // A receiver may only deliver to addresses bound to it. Without
-            // this, any registered receiver could inject mail into any inbox.
-            let target_addresses: Vec<Address> = matched_addresses
-                .into_iter()
-                .filter(|address| {
-                    is_deliverable(
-                        &address.address,
-                        address.receiver_id,
-                        receiver_id,
-                        receiver_domain.as_deref(),
-                    )
-                })
-                .collect();
-
             if target_addresses.is_empty() {
                 return Err(AppError::BadRequest(
-                    "no local addresses bound to this receiver matched recipients".into(),
+                    "no address in this receiver's directory matched recipients".into(),
                 ));
             }
 
@@ -827,28 +814,6 @@ fn recipient_addresses_for_delivery(recipients: &[ParsedRecipient]) -> Vec<Strin
         .collect()
 }
 
-/// May a message accepted by `receiver_id` be delivered to `address`?
-///
-/// A bound address only accepts its own receiver. An unbound address — one that
-/// predates receivers, or whose receiver was deleted — is reachable only by the
-/// system receiver, and only under the system receiver's own domain
-/// (`system_domain`, `None` for any other receiver). Without that domain check,
-/// deleting a receiver would hand its addresses to the deployment worker.
-fn is_deliverable(
-    address: &str,
-    address_receiver_id: Option<i64>,
-    receiver_id: i64,
-    system_domain: Option<&str>,
-) -> bool {
-    match address_receiver_id {
-        Some(bound) => bound == receiver_id,
-        None => match (address.split_once('@'), system_domain) {
-            (Some((_, domain)), Some(system_domain)) => domain.eq_ignore_ascii_case(system_domain),
-            _ => false,
-        },
-    }
-}
-
 fn canonical_blob_key(raw_sha256: &str) -> String {
     format!("raw/{raw_sha256}.eml")
 }
@@ -857,34 +822,4 @@ fn sha256_hex(raw: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(raw);
     hex::encode(hasher.finalize())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn delivery_is_confined_to_the_receiver_that_accepted_the_mail() {
-        // A receiver delivers only to its own addresses...
-        assert!(is_deliverable("ada@panit.dev", Some(7), 7, None));
-        // ...never into an inbox belonging to another receiver, even when it is
-        // the system receiver holding the broadest privileges.
-        assert!(!is_deliverable("ada@panit.dev", Some(9), 7, None));
-        assert!(!is_deliverable(
-            "ada@panit.dev",
-            Some(9),
-            1,
-            Some("panit.dev")
-        ));
-    }
-
-    #[test]
-    fn unbound_addresses_are_reachable_only_by_the_system_receiver_under_its_own_domain() {
-        assert!(is_deliverable("ada@panit.dev", None, 1, Some("panit.dev")));
-        // A user-registered receiver never reaches an unbound address...
-        assert!(!is_deliverable("ada@panit.dev", None, 7, None));
-        // ...and an address orphaned by a deleted receiver does not fall into
-        // the deployment worker's scope just because it lost its binding.
-        assert!(!is_deliverable("ada@alice.dev", None, 1, Some("panit.dev")));
-    }
 }

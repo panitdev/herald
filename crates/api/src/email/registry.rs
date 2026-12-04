@@ -1,5 +1,5 @@
 //! Sender resolution within the caller's Surge directory.
-use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper};
+use diesel::{ExpressionMethods, JoinOnDsl, OptionalExtension, QueryDsl, SelectableHelper};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 
 use super::{build_sender, DynEmailSender, EmailProvider};
@@ -7,7 +7,7 @@ use crate::{
     directories,
     error::AppError,
     models::email_sender::EmailSenderRecord,
-    schema::{addresses, email_senders},
+    schema::{addresses, email_senders, users},
     state::AppState,
 };
 
@@ -40,30 +40,43 @@ pub fn build_from_record(
     build_sender(http, provider, &record.config, record.secret.as_ref())
 }
 
-/// Resolve the best sender for `user_id` sending from `from_domain`.
+/// The directory's domain, as Surge reported it in the user's canonical
+/// address. A directory has exactly one domain.
+async fn directory_domain(conn: &mut AsyncPgConnection, user_id: i64) -> Result<String, AppError> {
+    let address: String = users::table
+        .inner_join(addresses::table.on(addresses::id.eq(users::address_id)))
+        .filter(users::id.eq(user_id))
+        .select(addresses::address)
+        .first(conn)
+        .await
+        .map_err(|err| AppError::db(err, "email.registry.directory_domain"))?;
+    address
+        .split_once('@')
+        .map(|(_, domain)| domain.to_ascii_lowercase())
+        .ok_or(AppError::Internal)
+}
+
+/// Resolve the sender for `user_id` sending from `from_domain`.
 ///
-/// Selection prefers a sender pinned to the exact sending domain over
-/// an unpinned sender. Domain-pinned senders are never
-/// used for a different (or unknown) domain. Falls back to the environment
-/// system sender when no stored row is eligible.
+/// A directory has at most one sender, and it sends only from the directory's
+/// domain. Falls back to the environment system sender when the system
+/// directory has no active sender.
 pub async fn resolve_sender(
     state: &AppState,
     user_id: i64,
     from_domain: Option<&str>,
 ) -> Result<DynEmailSender, AppError> {
-    let candidates = list_available(state, user_id).await?;
-    let best = candidates
-        .iter()
-        .filter_map(|record| eligibility_score(record, from_domain).map(|score| (score, record)))
-        .max_by(|(left_score, left), (right_score, right)| {
-            left_score
-                .cmp(right_score)
-                .then_with(|| left.created_at.cmp(&right.created_at))
-        })
-        .map(|(_, record)| record);
-
-    if let Some(record) = best {
-        return build_from_record(state.http.clone(), record);
+    {
+        let mut conn = state.db.get().await?;
+        let domain = directory_domain(&mut conn, user_id).await?;
+        if !from_domain.is_some_and(|from| from.eq_ignore_ascii_case(&domain)) {
+            return Err(AppError::BadRequest(format!(
+                "this directory only sends from `{domain}`"
+            )));
+        }
+    }
+    if let Some(record) = list_available(state, user_id).await?.into_iter().next() {
+        return build_from_record(state.http.clone(), &record);
     }
 
     let mut conn = state.db.get().await?;
@@ -73,14 +86,10 @@ pub async fn resolve_sender(
         ));
     }
     let system_receiver = crate::receivers::system_receiver(&mut conn, state).await?;
-    if !system_receiver.is_some_and(|r| {
-        r.is_active
-            && from_domain.is_some_and(|domain| {
-                r.mail_domain
-                    .as_deref()
-                    .is_some_and(|pinned| pinned.eq_ignore_ascii_case(domain))
-            })
-    }) {
+    if !system_receiver.is_some_and(|r| r.is_active)
+        || !from_domain
+            .is_some_and(|domain| domain.eq_ignore_ascii_case(&state.config.system_receiver_domain))
+    {
         return Err(AppError::BadRequest(
             "system sending domain is disabled or does not match".into(),
         ));
@@ -101,21 +110,6 @@ pub async fn resolve_sender(
     state.system_email.clone().ok_or_else(|| {
         AppError::BadRequest("no email sender is configured for this account".into())
     })
-}
-
-/// Returns `None` when the sender may not be used for `from_domain`, otherwise a
-/// preference score (higher is better).
-fn eligibility_score(record: &EmailSenderRecord, from_domain: Option<&str>) -> Option<i32> {
-    let score = match (record.mail_domain.as_deref(), from_domain) {
-        // Pinned to a domain that matches the sending domain.
-        (Some(pinned), Some(sending)) if pinned.eq_ignore_ascii_case(sending) => 2,
-        // Pinned but the sending domain differs or is unknown — not eligible.
-        (Some(_), _) => return None,
-        // Not pinned to any domain — always eligible.
-        (None, _) => 0,
-    };
-
-    Some(score)
 }
 
 pub async fn load_with_conn(
@@ -142,10 +136,8 @@ pub async fn require_member(
 
 /// Resolve the sender for a specific `From` address.
 ///
-/// An address bound to a sender unit always uses it — that binding is the
-/// "exactly one sender per address" rule. Everything else falls through to
-/// domain-scored resolution, which is what unbound addresses (the majority
-/// right after migration) rely on.
+/// An address bound to a sender unit always uses it. Everything else falls
+/// through to the directory's sender.
 pub async fn resolve_sender_for_address(
     state: &AppState,
     user_id: i64,
@@ -170,15 +162,14 @@ pub async fn resolve_sender_for_address(
                 "the sender bound to this address is disabled".into(),
             ));
         }
-        if eligibility_score(
-            &record,
-            normalized.split_once('@').map(|(_, domain)| domain),
-        )
-        .is_none()
+        let domain = directory_domain(&mut conn, user_id).await?;
+        if !normalized
+            .split_once('@')
+            .is_some_and(|(_, from)| from.eq_ignore_ascii_case(&domain))
         {
-            return Err(AppError::BadRequest(
-                "sender does not match the sending domain".into(),
-            ));
+            return Err(AppError::BadRequest(format!(
+                "this directory only sends from `{domain}`"
+            )));
         }
         return build_from_record(state.http.clone(), &record);
     }

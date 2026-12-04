@@ -54,10 +54,10 @@ receiver, provisioned on startup from `HERALD_INTERNAL_SECRET`,
 directory UUID). Startup requires Surge to report the domain verified for that
 directory; remote service tokens need `domain_read`. Existing receivers are
 suspended on verification failure so their staged mail can still be recovered.
-Mail units also require configured, passing DNS records. Use the operator
-`bind-mail-domain` command for ordinary domain bindings; one reconciliation job
-rechecks ownership and mail DNS every three minutes. See
-`internal-docs/email-units.md`.
+A directory has at most one receiver and one sender, and they serve the
+directory's single Surge-verified domain; units store no domain. Mail units also
+require configured, passing DNS records; one reconciliation job rechecks
+ownership and mail DNS every three minutes. See `internal-docs/email-units.md`.
 
 Run locally with:
 

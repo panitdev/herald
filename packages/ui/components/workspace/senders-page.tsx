@@ -10,6 +10,8 @@ export function WorkspaceSendersPage() {
   const { user } = useAuth()
   const { data: senders = [], isPending, isError } = useQuery(emailSendersQuery(user?.directoryId))
   const scoped = senders.filter((sender) => sender.directoryId === user?.directoryId)
+  // A unit serves its directory's single domain, the one in the user's address.
+  const domain = user?.address.split("@")[1]
   return (
     <WorkspacePage title={t("workspace.senders.title")} description={t("workspace.senders.description")}>
       <WorkspaceSection>
@@ -21,7 +23,7 @@ export function WorkspaceSendersPage() {
                 {sender.isSystem && <Badge variant="secondary">{t("workspace.common.system")}</Badge>}
                 {!sender.isActive && <Badge variant="outline">{t("workspace.common.inactive")}</Badge>}
               </div>
-              <p className="text-xs text-muted-foreground">{sender.fromAddress ?? sender.mailDomain ?? t("workspace.senders.noDomain")}</p>
+              <p className="text-xs text-muted-foreground">{sender.fromAddress ?? domain ?? t("workspace.senders.noDomain")}</p>
             </li>)}
           </ul>
         )}

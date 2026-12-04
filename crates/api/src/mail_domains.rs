@@ -1,13 +1,16 @@
 //! Mail DNS configuration and the single reconciliation loop. No ownership copy.
 use async_trait::async_trait;
-use diesel::{ExpressionMethods, QueryDsl, SelectableHelper};
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use std::collections::{HashMap, HashSet};
+
+use diesel::{ExpressionMethods, QueryDsl};
+use diesel_async::RunQueryDsl;
 use hickory_resolver::{
     proto::rr::{RData, RecordType},
     TokioResolver,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use uuid::Uuid;
 
 use crate::{
     domains,
@@ -193,136 +196,90 @@ pub async fn refresh(state: &AppState, name: &str, dns: &dyn Dns) -> Result<Chec
     })
 }
 
-/// Operator entry point. No session route can administer units. The directory
-/// comes from the unit, never from caller-supplied ownership claims.
-pub async fn bind(
+/// Directory -> mail checks for the one domain Surge verifies for it. A
+/// directory that owns no checked domain is absent and its units are not live.
+async fn live_directories(
     state: &AppState,
-    unit: &str,
-    id: i64,
-    name: &str,
     dns: &dyn Dns,
-) -> Result<(), AppError> {
-    let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
+) -> Result<HashMap<Uuid, Checks>, AppError> {
     let mut conn = state.db.get().await?;
-    let directory_id = match unit {
-        "receiver" => {
-            email_receivers::table
-                .find(id)
-                .select(email_receivers::directory_id)
-                .first(&mut conn)
-                .await?
-        }
-        "sender" => {
-            email_senders::table
-                .find(id)
-                .select(email_senders::directory_id)
-                .first(&mut conn)
-                .await?
-        }
-        _ => {
-            return Err(AppError::BadRequest(
-                "unit must be receiver or sender".into(),
-            ))
-        }
-    };
-    drop(conn);
-    domains::require_verified(state, &name, directory_id).await?;
-    let checks = refresh(state, &name, dns).await?;
-    let mut conn = state.db.get().await?;
-    let updated = if unit == "receiver" {
-        diesel::update(
-            email_receivers::table
-                .find(id)
-                .filter(email_receivers::directory_id.eq(directory_id)),
-        )
-        .set((
-            email_receivers::mail_domain.eq(&name),
-            email_receivers::is_active.eq(checks.inbound),
-            email_receivers::domain_disabled.eq(!checks.inbound),
-            email_receivers::updated_at.eq(chrono::Utc::now()),
-        ))
-        .execute(&mut conn)
-        .await?
-    } else {
-        diesel::update(
-            email_senders::table
-                .find(id)
-                .filter(email_senders::directory_id.eq(directory_id)),
-        )
-        .set((
-            email_senders::mail_domain.eq(&name),
-            email_senders::is_active.eq(checks.outbound),
-            email_senders::domain_disabled.eq(!checks.outbound),
-            email_senders::updated_at.eq(chrono::Utc::now()),
-        ))
-        .execute(&mut conn)
-        .await?
-    };
-    if updated != 1 {
-        return Err(AppError::NotFound);
-    }
-    tracing::info!(
-        unit,
-        id,
-        domain = name,
-        is_active = if unit == "receiver" {
-            checks.inbound
-        } else {
-            checks.outbound
-        },
-        "mail domain bound"
-    );
-    Ok(())
-}
-
-pub async fn reconcile(state: &AppState, dns: &dyn Dns) -> Result<(), AppError> {
-    let mut conn = state.db.get().await?;
-    let receivers = email_receivers::table
-        .select(crate::models::email_receiver::EmailReceiverRecord::as_select())
-        .load(&mut conn)
-        .await?;
-    let senders = email_senders::table
-        .select(crate::models::email_sender::EmailSenderRecord::as_select())
+    let names: Vec<String> = mail_domains::table
+        .select(mail_domains::name)
+        .order(mail_domains::name)
         .load(&mut conn)
         .await?;
     drop(conn);
-    let mut pairs = std::collections::BTreeSet::new();
-    for (name, directory) in receivers
-        .iter()
-        .map(|r| (&r.mail_domain, r.directory_id))
-        .chain(senders.iter().map(|s| (&s.mail_domain, s.directory_id)))
-    {
-        if let Some(name) = name {
-            pairs.insert((name.to_ascii_lowercase(), directory));
-        }
-    }
-    let mut checked = std::collections::HashMap::new();
-    for (name, directory) in pairs {
-        let owned = match domains::require_verified(state, &name, directory).await {
-            Ok(()) => true,
+    let mut live = HashMap::new();
+    let mut ambiguous = HashSet::new();
+    for name in names {
+        let directory = match domains::verified_owner(state, &name).await {
+            Ok(directory) => directory,
             Err(e) => {
-                tracing::warn!(domain = name, %directory, error = %e, "suspending domain units");
-                false
+                tracing::warn!(domain = name, error = %e, "domain is not verified in Surge");
+                continue;
             }
         };
-        let checks = if let Some(checks) = checked.get(&name) {
-            *checks
-        } else {
-            let checks = refresh(state, &name, dns).await?;
-            checked.insert(name.clone(), checks);
-            checks
-        };
-        let inbound = owned && checks.inbound;
-        let outbound = owned && checks.outbound;
-        let mut conn = state.db.get().await?;
-        conn.transaction::<(), AppError, _>(|conn| Box::pin(async move {
-            // Restore only units suspended by this job, preserving operator disables.
-            diesel::sql_query("UPDATE email_receivers SET is_active = $3, domain_disabled = NOT $3, updated_at = now() WHERE lower(mail_domain) = $1 AND directory_id = $2 AND (is_active OR domain_disabled)")
-                .bind::<diesel::sql_types::Text, _>(&name).bind::<diesel::sql_types::Uuid, _>(directory).bind::<diesel::sql_types::Bool, _>(inbound).execute(conn).await?;
-            diesel::sql_query("UPDATE email_senders SET is_active = $3, domain_disabled = NOT $3, updated_at = now() WHERE lower(mail_domain) = $1 AND directory_id = $2 AND (is_active OR domain_disabled)")
-                .bind::<diesel::sql_types::Text, _>(&name).bind::<diesel::sql_types::Uuid, _>(directory).bind::<diesel::sql_types::Bool, _>(outbound).execute(conn).await?;
-            Ok(())
-        })).await?;
+        let checks = refresh(state, &name, dns).await?;
+        // Surge allows one domain per directory; refuse to guess between two.
+        if live.insert(directory, checks).is_some() {
+            tracing::warn!(domain = name, %directory, "Surge reports several domains for one directory");
+            ambiguous.insert(directory);
+        }
+    }
+    for directory in ambiguous {
+        live.remove(&directory);
+    }
+    Ok(live)
+}
+
+/// Units serve their directory's domain: a receiver is active while Surge
+/// verifies the domain and its inbound records pass, a sender while the
+/// outbound records pass. Interim: this writes `is_active` directly, so it also
+/// re-enables a unit an operator disabled by hand.
+pub async fn reconcile(state: &AppState, dns: &dyn Dns) -> Result<(), AppError> {
+    let live = live_directories(state, dns).await?;
+    let mut conn = state.db.get().await?;
+    let receivers: Vec<(i64, Uuid, bool)> = email_receivers::table
+        .select((
+            email_receivers::id,
+            email_receivers::directory_id,
+            email_receivers::is_active,
+        ))
+        .load(&mut conn)
+        .await?;
+    let senders: Vec<(i64, Uuid, bool)> = email_senders::table
+        .select((
+            email_senders::id,
+            email_senders::directory_id,
+            email_senders::is_active,
+        ))
+        .load(&mut conn)
+        .await?;
+    for (id, directory, active) in receivers {
+        let wanted = live.get(&directory).is_some_and(|checks| checks.inbound);
+        if wanted != active {
+            tracing::info!(receiver = id, %directory, is_active = wanted, "receiver liveness changed");
+            diesel::update(email_receivers::table.find(id))
+                .set((
+                    email_receivers::is_active.eq(wanted),
+                    email_receivers::updated_at.eq(chrono::Utc::now()),
+                ))
+                .execute(&mut conn)
+                .await?;
+        }
+    }
+    for (id, directory, active) in senders {
+        let wanted = live.get(&directory).is_some_and(|checks| checks.outbound);
+        if wanted != active {
+            tracing::info!(sender = id, %directory, is_active = wanted, "sender liveness changed");
+            diesel::update(email_senders::table.find(id))
+                .set((
+                    email_senders::is_active.eq(wanted),
+                    email_senders::updated_at.eq(chrono::Utc::now()),
+                ))
+                .execute(&mut conn)
+                .await?;
+        }
     }
     Ok(())
 }

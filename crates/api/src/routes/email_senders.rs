@@ -17,7 +17,6 @@ pub struct EmailSenderResponse {
     /// The Surge directory that owns this sender.
     directory_id: String,
     display_name: String,
-    mail_domain: Option<String>,
     from_address: Option<String>,
     /// What the requesting user may do with this sender.
     access: String,
@@ -126,7 +125,6 @@ fn sender_response(record: &EmailSenderRecord) -> EmailSenderResponse {
         provider: record.provider.clone(),
         directory_id: record.directory_id.to_string(),
         display_name: record.display_name.clone(),
-        mail_domain: record.mail_domain.clone(),
         from_address: record.from_address.clone(),
         access: "member".to_owned(),
         has_secret: record.secret.is_some(),

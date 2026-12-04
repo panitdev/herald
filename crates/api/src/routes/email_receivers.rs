@@ -13,7 +13,6 @@ pub struct EmailReceiverResponse {
     /// The Surge directory that owns this receiver.
     directory_id: String,
     display_name: String,
-    mail_domain: Option<String>,
     /// Staging endpoint herald drains recovered mail from, when configured.
     worker_url: Option<String>,
     /// Last characters of the inbound token, so a user can tell receivers apart.
@@ -44,7 +43,6 @@ fn receiver_response(record: &EmailReceiverRecord, state: &AppState) -> EmailRec
         id: record.id.to_string(),
         directory_id: record.directory_id.to_string(),
         display_name: record.display_name.clone(),
-        mail_domain: record.mail_domain.clone(),
         worker_url: record.worker_url().map(str::to_owned),
         token_hint: record.inbound_token_hint.clone(),
         is_system: receivers::is_system(state, record),

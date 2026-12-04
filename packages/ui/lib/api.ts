@@ -1166,7 +1166,6 @@ export interface EmailReceiver {
   id: string
   directoryId: string
   displayName: string
-  mailDomain: string | null
   workerUrl: string | null
   /** Last characters of the inbound token — the token itself is never readable. */
   tokenHint: string
@@ -1183,7 +1182,6 @@ export interface EmailSender {
   provider: EmailSenderProvider
   directoryId: string
   displayName: string
-  mailDomain: string | null
   fromAddress: string | null
   isSystem: boolean
   access: UnitAccess

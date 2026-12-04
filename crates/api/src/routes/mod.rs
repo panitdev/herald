@@ -22,7 +22,6 @@ use crate::{
         address::Address,
         user::{UpdateUserProfile, User},
     },
-    receivers,
     schema::{addresses, users::dsl::users},
     state::AppState,
 };
@@ -132,8 +131,6 @@ struct AddressResponse {
     id: String,
     address: String,
     created_at: String,
-    /// Receiver unit that delivers inbound mail for this address.
-    receiver_id: Option<String>,
     /// Sender unit used when sending from this address.
     sender_id: Option<String>,
 }
@@ -253,9 +250,9 @@ async fn update_me(
     Ok(Json(me_response(&updated, addresses)))
 }
 
-/// Bind (or unbind) the receiver and sender units of one of the caller's
-/// addresses. An address has exactly one of each; passing `null` clears the
-/// binding, omitting a field leaves it untouched.
+/// Bind (or unbind) the sender unit of one of the caller's addresses; passing
+/// `null` clears the binding. Inbound mail follows the receiver's directory,
+/// so addresses have no receiver binding.
 async fn bind_address_units(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -268,66 +265,18 @@ async fn bind_address_units(
         return Err(AppError::NotFound);
     }
 
-    let address: Address = addresses::table
-        .find(address_id)
-        .select(Address::as_select())
-        .first(&mut conn)
-        .await
-        .map_err(|err| AppError::db(err, "routes.bind_address_units.lookup_address"))?;
-    let address_domain = address
-        .address
-        .split_once('@')
-        .map(|(_, domain)| domain.to_owned());
-
-    let mut receiver_id = unit_field(&input, "receiverId")?;
-    if let Some(Some(id)) = receiver_id {
-        let receiver = receivers::load_with_conn(&mut conn, id).await?;
-        receivers::require_member(&mut conn, &receiver, user.id).await?;
-
-        // A domain-pinned receiver will never be routed mail for another
-        // domain, so binding it there would only look like it works.
-        if let (Some(pinned), Some(domain)) =
-            (receiver.mail_domain.as_deref(), address_domain.as_deref())
-        {
-            if !pinned.eq_ignore_ascii_case(domain) {
-                return Err(AppError::BadRequest(format!(
-                    "this receiver only accepts mail for `{pinned}`"
-                )));
-            }
-        }
-
-        receiver_id = Some(Some(receiver.id));
-    }
-
     let mut sender_id = unit_field(&input, "senderId")?;
     if let Some(Some(id)) = sender_id {
         let sender = registry::load_with_conn(&mut conn, id).await?;
         registry::require_member(&mut conn, &sender, user.id).await?;
-
-        if let (Some(pinned), Some(domain)) =
-            (sender.mail_domain.as_deref(), address_domain.as_deref())
-        {
-            if !pinned.eq_ignore_ascii_case(domain) {
-                return Err(AppError::BadRequest(format!(
-                    "this sender only sends from `{pinned}`"
-                )));
-            }
-        }
-
         sender_id = Some(Some(sender.id));
     }
-
-    if receiver_id.is_none() && sender_id.is_none() {
-        return Err(AppError::BadRequest(
-            "provide receiverId and/or senderId".into(),
-        ));
-    }
+    let Some(sender_id) = sender_id else {
+        return Err(AppError::BadRequest("provide senderId".into()));
+    };
 
     let updated: Address = diesel::update(addresses::table.find(address_id))
-        .set((
-            receiver_id.map(|value| addresses::receiver_id.eq(value)),
-            sender_id.map(|value| addresses::sender_id.eq(value)),
-        ))
+        .set(addresses::sender_id.eq(sender_id))
         .returning(Address::as_returning())
         .get_result(&mut conn)
         .await
@@ -382,7 +331,6 @@ fn address_response(address: &Address) -> AddressResponse {
         id: address.id.to_string(),
         address: address.address.clone(),
         created_at: address.created_at.to_rfc3339(),
-        receiver_id: address.receiver_id.map(|id| id.to_string()),
         sender_id: address.sender_id.map(|id| id.to_string()),
     }
 }

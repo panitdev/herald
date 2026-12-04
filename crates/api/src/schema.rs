@@ -39,7 +39,6 @@ diesel::table! {
         address     -> Varchar,
         surge_address_id -> Uuid,
         created_at  -> Timestamptz,
-        receiver_id -> Nullable<Int8>,
         sender_id   -> Nullable<Int8>,
     }
 }
@@ -80,7 +79,6 @@ diesel::table! {
         id             -> Int8,
         provider       -> Text,
         display_name   -> Text,
-        mail_domain    -> Nullable<Text>,
         from_address   -> Nullable<Text>,
         config         -> Jsonb,
         secret         -> Nullable<Jsonb>,
@@ -88,7 +86,6 @@ diesel::table! {
         created_at     -> Timestamptz,
         updated_at     -> Timestamptz,
         directory_id   -> Uuid,
-        domain_disabled -> Bool,
     }
 }
 
@@ -96,7 +93,6 @@ diesel::table! {
     email_receivers (id) {
         id                 -> Int8,
         display_name       -> Text,
-        mail_domain        -> Nullable<Text>,
         config             -> Jsonb,
         secret             -> Nullable<Jsonb>,
         inbound_token_hash -> Text,
@@ -105,7 +101,6 @@ diesel::table! {
         created_at         -> Timestamptz,
         updated_at         -> Timestamptz,
         directory_id       -> Uuid,
-        domain_disabled -> Bool,
     }
 }
 
@@ -215,7 +210,6 @@ diesel::table! {
     }
 }
 
-diesel::joinable!(addresses -> email_receivers (receiver_id));
 diesel::joinable!(addresses -> email_senders (sender_id));
 diesel::joinable!(drops -> users (user_id));
 diesel::joinable!(raw_inbound_mails -> email_receivers (receiver_id));
