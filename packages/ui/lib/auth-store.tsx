@@ -15,6 +15,7 @@ import {
   setUnauthorizedHandler,
   updateMe,
 } from "@/lib/api"
+import type { Session } from "@panit/surge-client"
 import { API_URL } from "@/lib/env"
 import {
   clearOfflineSession,
@@ -23,14 +24,8 @@ import {
 } from "@/lib/offline-cache"
 import { useOptionalSurgeAuth } from "@/components/ui/surge-auth"
 
-export type AuthUser = {
-  id: string
-  address: string
-  addresses: string[]
-  username: string
-  displayName: string
-  avatarUrl: string | null
-}
+import { cachedUserMatchesSession, profileUser, type AuthUser } from "@/lib/auth-user"
+export type { AuthUser } from "@/lib/auth-user"
 
 type AuthState = {
   user: AuthUser | null
@@ -61,18 +56,11 @@ function resolveAvatarUrl(value: string | null): string | null {
  * there is a session; this only adds the mail identity on top, so any failure
  * — 401, 404, 503 — degrades to "no profile yet" and never signs anyone out.
  */
-async function fetchMe(): Promise<{ user: AuthUser | null; offline: boolean }> {
+async function fetchMe(session: Session | null): Promise<{ user: AuthUser | null; offline: boolean }> {
   try {
     const data = await getMe()
     return {
-      user: {
-        id: data.id,
-        address: data.address,
-        addresses: data.addresses?.map((address) => address.address) ?? [data.address],
-        username: data.username,
-        displayName: data.display_name,
-        avatarUrl: resolveAvatarUrl(data.avatar_url),
-      },
+      user: profileUser(data, session, resolveAvatarUrl(data.avatar_url)),
       offline: false,
     }
   } catch {
@@ -94,7 +82,9 @@ export function AuthProvider({
   initialUser = null,
   autoRefresh = true,
 }: AuthProviderProps) {
-  const surgeStatus = useOptionalSurgeAuth()?.status ?? null
+  const surge = useOptionalSurgeAuth()
+  const surgeStatus = surge?.status ?? null
+  const session = surge?.session ?? null
   const [state, setState] = useState<AuthState>({
     user: initialUser,
     initialized: !autoRefresh,
@@ -132,8 +122,10 @@ export function AuthProvider({
     // These are independent startup reads. Start the network check while the
     // browser is opening IndexedDB instead of making auth wait on local I/O.
     const persistedPromise = loadPersistedAuthUser()
-    const mePromise = fetchMe()
-    const persisted = await persistedPromise
+    const mePromise = fetchMe(session)
+    const cached = await persistedPromise
+    // Account switches must never restore another principal's mailbox.
+    const persisted = !session || (cached && cachedUserMatchesSession(cached.user, session)) ? cached : null
 
     if (persisted?.user) {
       await restoreOfflineData(persisted.user)
@@ -164,7 +156,7 @@ export function AuthProvider({
     }
 
     setState({ user, initialized: true, restoringCachedMail: false })
-  }, [restoreOfflineData])
+  }, [restoreOfflineData, session])
 
   useEffect(() => {
     setUnauthorizedHandler(signOutLocally)
@@ -203,14 +195,7 @@ export function AuthProvider({
         avatar_url: patch.avatarUrl,
       })
 
-      const nextUser: AuthUser = {
-        id: response.id,
-        address: response.address,
-        addresses: response.addresses?.map((address) => address.address) ?? [response.address],
-        username: response.username,
-        displayName: response.display_name,
-        avatarUrl: resolveAvatarUrl(response.avatar_url),
-      }
+      const nextUser = profileUser(response, session, resolveAvatarUrl(response.avatar_url))
 
       await persistAuthUser(nextUser)
       setState((prev) => ({
@@ -218,11 +203,15 @@ export function AuthProvider({
         user: nextUser,
       }))
     },
-    [],
+    [session],
   )
 
+  const visibleState = session && state.user && !cachedUserMatchesSession(state.user, session)
+    ? { user: null, initialized: false, restoringCachedMail: true }
+    : state
+
   return (
-    <AuthContext.Provider value={{ ...state, refresh, updateProfile }}>
+    <AuthContext.Provider value={{ ...visibleState, refresh, updateProfile }}>
       {children}
     </AuthContext.Provider>
   )

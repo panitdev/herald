@@ -5,11 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { EmailSidebar, type SidebarSection } from "@/components/email/sidebar"
 import { AuthProvider } from "@/lib/auth-store"
 import { SettingsProvider } from "@/lib/settings-store"
-import { WorkspaceStoreProvider } from "@/lib/workspace-store"
 import { folderCounts } from "@/components/email/story-fixtures"
 
-// The workspace switcher reads its list through react-query; with no API behind
-// the story it stays empty, which is the state worth seeing here anyway.
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 })
@@ -26,12 +23,12 @@ function SidebarStory() {
           id: "user-story",
           address: "you@panit.dev",
           addresses: ["you@panit.dev"],
-          username: "you",
+          directoryId: "directory-story",
+          identityId: "identity-story",
           displayName: "You",
           avatarUrl: null,
         }}
       >
-        <WorkspaceStoreProvider>
           <div className="h-[640px] w-72 overflow-hidden rounded-lg border border-sidebar-border">
             <EmailSidebar
               active={active}
@@ -43,7 +40,6 @@ function SidebarStory() {
               onOpenSettings={() => {}}
             />
           </div>
-        </WorkspaceStoreProvider>
       </AuthProvider>
     </SettingsProvider>
     </QueryClientProvider>

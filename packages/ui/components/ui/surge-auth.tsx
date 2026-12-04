@@ -10,14 +10,15 @@ import {
 } from "react"
 import { SurgeClient, type FlowResult, type Session } from "@panit/surge-client"
 
-import { AuthDialog, type AuthDialogView } from "@/components/ui/auth-dialog"
+import { AuthController } from "@panit/surge-auth-react"
+import { SignIn } from "@/components/ui/sign-in"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 /**
  * How the app sends users into authentication.
  *
- * - `inline`: the flow runs in `AuthDialog`, in place, against the `/v1`
+ * - `inline`: the flow runs in the shared sign-in parts, in place, against the `/v1`
  *   perimeter of whatever origin the client points at. Needs `allow_inline`
  *   on the server.
  * - `redirect`: the browser navigates to `GET /v1/login`, which hands off to
@@ -45,8 +46,6 @@ type SurgeAuthState = {
 type SurgeAuthContextValue = SurgeAuthState & {
   client: SurgeClient
   mode: SurgeAuthMode
-  /** EFF wordlist for passphrase login/recovery. Absent hides passphrase options. */
-  wordlist?: string[]
   /** Brand mark rendered above auth headings. */
   mark?: ReactNode
   /** Re-reads `GET /v1/whoami` and updates `status`/`session`. */
@@ -75,7 +74,6 @@ export type SurgeAuthProviderProps = {
   /** Origin serving the Surge `/v1` perimeter. Ignored when `client` is given. */
   baseUrl?: string
   mode?: SurgeAuthMode
-  wordlist?: string[]
   mark?: ReactNode
   /**
    * Check the session on mount (default `true`). Turn it off when an outer
@@ -98,7 +96,6 @@ export function SurgeAuthProvider({
   client: providedClient,
   baseUrl,
   mode = "inline",
-  wordlist,
   mark,
   autoRefresh = true,
   initialSession = null,
@@ -159,7 +156,7 @@ export function SurgeAuthProvider({
         returnTo ??
         (typeof window !== "undefined" ? window.location.href : undefined)
       if (!target) return
-      window.location.assign(client.loginUrl(target))
+      void new AuthController({ client, mode: "redirect", returnTo: target }).start()
     },
     [client, mode],
   )
@@ -175,8 +172,8 @@ export function SurgeAuthProvider({
   }, [client])
 
   const value = useMemo<SurgeAuthContextValue>(
-    () => ({ ...state, client, mode, wordlist, mark, refresh, login, logout }),
-    [state, client, mode, wordlist, mark, refresh, login, logout],
+    () => ({ ...state, client, mode, mark, refresh, login, logout }),
+    [state, client, mode, mark, refresh, login, logout],
   )
 
   return (
@@ -266,8 +263,6 @@ export type ReauthProps = {
   client?: SurgeClient
   mode?: SurgeAuthMode
   mark?: ReactNode
-  wordlist?: string[]
-  defaultView?: AuthDialogView
   /** Allow dismissing without authenticating (default: false). */
   dismissible?: boolean
 }
@@ -290,15 +285,12 @@ export function Reauth({
   client,
   mode,
   mark,
-  wordlist,
-  defaultView,
   dismissible,
 }: ReauthProps) {
   const {
     client: contextClient,
     mode: contextMode,
     mark: contextMark,
-    wordlist: contextWordlist,
     login,
     refresh,
   } = useSurgeAuth()
@@ -306,7 +298,6 @@ export function Reauth({
   const resolvedClient = client ?? contextClient
   const resolvedMode = mode ?? contextMode
   const resolvedMark = mark ?? contextMark
-  const resolvedWordlist = wordlist ?? contextWordlist
 
   // Gated on `open` precisely because this component is always mounted — a
   // bare mount effect here would redirect on every page load.
@@ -316,22 +307,19 @@ export function Reauth({
 
   if (resolvedMode === "redirect") return null
 
-  const handleAuthenticated = (result: FlowResult) => {
-    void refresh()
+  const handleAuthenticated = async (result: FlowResult) => {
+    await refresh()
     onAuthenticated?.(result)
   }
 
-  return (
-    <AuthDialog
-      surgeClient={resolvedClient}
-      open={open}
+  return open ? (
+    <SignIn
+      client={resolvedClient}
       onAuthenticated={handleAuthenticated}
       mark={resolvedMark}
-      wordlist={resolvedWordlist}
-      defaultView={defaultView}
       dismissible={dismissible}
     />
-  )
+  ) : null
 }
 
 // ─── AuthGate ────────────────────────────────────────────────────────────────
@@ -352,7 +340,6 @@ export type AuthGateProps = {
   client?: SurgeClient
   mode?: SurgeAuthMode
   mark?: ReactNode
-  wordlist?: string[]
 }
 
 /**
@@ -376,7 +363,6 @@ export function AuthGate({
   client,
   mode,
   mark,
-  wordlist,
 }: AuthGateProps) {
   const auth = useSurgeAuth()
   const resolved = status ?? deriveGateStatus(auth.status, auth.session !== null)
@@ -400,7 +386,6 @@ export function AuthGate({
         client={client}
         mode={mode}
         mark={mark}
-        wordlist={wordlist}
       />
     </>
   )

@@ -100,7 +100,8 @@
     "helpAndShortcuts": "도움말 및 단축키",
     "keyboardShortcutsTitle": "키보드 단축키",
     "keyboardShortcutsDescription": "어디서든 ?를 눌러 확인하세요.",
-    "signOut": "로그아웃"
+    "signOut": "로그아웃",
+    "switchAccount": "계정 전환"
   },
   "settings": {
     "title": "설정",
@@ -135,7 +136,8 @@
       "profilePhotoUpdated": "프로필 사진이 업데이트되었습니다",
       "couldNotUpdatePhoto": "사진을 업데이트할 수 없습니다",
       "addressAdded": "주소가 추가되었습니다",
-      "couldNotAddAddress": "주소를 추가할 수 없습니다"
+      "couldNotAddAddress": "주소를 추가할 수 없습니다",
+      "directory": "디렉터리"
     },
     "appearance": {
       "theme": "테마",
@@ -270,10 +272,32 @@
     "clipboardFailed": "클립보드를 읽을 수 없습니다"
   },
   "auth": {
+    "signIn": "로그인",
+    "description": "Surge 계정으로 Herald를 여세요.",
+    "identifier": "사용자 이름 또는 이메일",
+    "password": "비밀번호",
+    "newPassword": "새 비밀번호",
+    "passphrase": "암호문",
+    "code": "인증 앱 코드",
+    "continue": "계속",
+    "verify": "확인",
+    "usePassword": "비밀번호 사용",
+    "usePassphrase": "암호문 사용",
+    "resetPassword": "비밀번호 재설정",
+    "createAccount": "계정 만들기",
+    "changeAccount": "계정 변경",
+    "working": "처리 중…",
+    "errors": {
+      "invalid_credentials": "계정 또는 비밀번호가 올바르지 않습니다.",
+      "invalid_totp": "인증 코드가 올바르지 않습니다.",
+      "username_taken": "이미 사용 중인 이름입니다.",
+      "signup_not_allowed": "이 디렉터리는 직접 가입을 허용하지 않습니다.",
+      "unexpected_response": "로그인을 완료할 수 없습니다. 다시 시도해 주세요."
+    },
     "restoringCachedMail": "캐시된 메일 복원 중",
-    "restoringCachedMailBody": "마지막으로 동기화된 메일함 스냅샷을 다시 여는 중입니다.",
+    "restoringCachedMailBody": "백그라운드 새로고침 전에 로컬 메일함 상태를 다시 로드하는 중입니다.",
     "loadingHerald": "Herald 로딩 중",
-    "checkingSession": "세션을 확인하는 중입니다."
+    "checkingSession": "세션 확인 중…"
   },
   "app": {
     "offline": "오프라인 상태입니다. 캐시된 메일을 사용할 수 있지만, 전송 및 새로고침은 연결이 필요합니다.",
@@ -321,7 +345,7 @@
       "failed": "문제가 발생했습니다",
       "system": "시스템",
       "inactive": "비활성",
-      "needsAdmin": "이 워크스페이스를 변경하려면 관리자 권한이 필요합니다."
+      "needsAdmin": "이 디렉터리의 메일 유닛은 운영자가 관리합니다."
     },
     "switcher": {
       "open": "워크스페이스 전환",

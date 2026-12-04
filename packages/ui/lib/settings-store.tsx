@@ -73,17 +73,9 @@ function resolveSystemTheme(): "light" | "dark" {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
 }
 
-function normalizeNamePart(value: string): string {
-  return value
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-    .map((part) => part[0]!.toUpperCase() + part.slice(1).toLowerCase())
-    .join(" ")
-}
-
 function deriveDisplayName(user: AuthUser | null | undefined): string {
   if (!user) return DEFAULT_SETTINGS.displayName
-  return user.displayName || normalizeNamePart(user.username) || user.address
+  return user.displayName || user.address
 }
 
 export function deriveInitials(value: string): string {
@@ -227,7 +219,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore persistence failures in restricted browsing contexts.
     }
-  }, [user?.id, user?.username, user?.address, user?.displayName, user?.avatarUrl])
+  }, [user?.id, user?.address, user?.displayName, user?.avatarUrl])
 
   const resolvedTheme: "light" | "dark" =
     settings.theme === "system" ? systemTheme : settings.theme

@@ -63,7 +63,7 @@ const FOLDER_DEFS: {
     { id: "trash", icon: Trash2, iconClass: "bg-red-500/10 text-red-600 dark:text-red-400" },
   ]
 
-const SETTINGS_ITEMS: { id: string; icon: React.ComponentType<{ className?: string }> }[] = [
+const SETTINGS_ITEMS: { id: "account" | "appearance" | "notifications" | "signature"; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "account", icon: User },
   { id: "appearance", icon: Palette },
   { id: "notifications", icon: Bell },
@@ -237,8 +237,8 @@ export function MobileCommandDrawer({ open, onOpenChange, onOpenSettings }: Prop
                 <CommandDrawerItem
                   key={id}
                   icon={<Icon className="size-4" />}
-                  label={t(`settings.tabs.${id}` as Parameters<typeof t>[0])}
-                  description={t(`settings.tabs.${id}Description` as Parameters<typeof t>[0])}
+                  label={t(`settings.tabs.${id}`)}
+                  description={t(`settings.tabs.${id}Description`)}
                   onSelect={() => handleOpenSettings(id)}
                 />
               ))}

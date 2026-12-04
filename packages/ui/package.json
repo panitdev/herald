@@ -24,6 +24,7 @@
     "@charlotte-ui/textarea": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/textarea@18cbdcf",
     "@charlotte-ui/theme": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/theme@18cbdcf",
     "@hookform/resolvers": "^3.9.1",
+    "@panit/surge-auth-react": "npm:@jsr/panit__surge-auth-react@^0.1.0",
     "@panit/surge-client": "npm:@jsr/panit__surge-client@^0.3.0",
     "@radix-ui/react-accordion": "1.2.12",
     "@radix-ui/react-alert-dialog": "1.1.15",

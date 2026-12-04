@@ -53,11 +53,8 @@ function getPublicEnv(): PublicEnv {
         import.meta.env.VITE_API_URL ??
         "https://herald-api.panit.dev"
     ),
-    mailDomain:
-      env.VITE_MAIL_DOMAIN ??
-      env.MAIL_DOMAIN ??
-      import.meta.env.VITE_MAIL_DOMAIN ??
-      "panit.dev",
+    authRegistrationDomain: env.VITE_AUTH_REGISTRATION_DOMAIN ?? env.AUTH_REGISTRATION_DOMAIN ?? import.meta.env.VITE_AUTH_REGISTRATION_DOMAIN,
+    authPassphraseDomains: env.VITE_AUTH_PASSPHRASE_DOMAINS ?? env.AUTH_PASSPHRASE_DOMAINS ?? import.meta.env.VITE_AUTH_PASSPHRASE_DOMAINS,
     authMode: (
       env.VITE_AUTH_MODE ??
       env.AUTH_MODE ??
@@ -313,7 +310,7 @@ function LanguageSyncer() {
 
 /** Herald's profile hydration layered onto the Surge session gate. */
 function HeraldAuthGate({ children }: { children: ReactNode }) {
-  const { restoringCachedMail, refresh } = useAuth()
+  const { restoringCachedMail } = useAuth()
   const { t } = useTranslation()
 
   const splash = (
@@ -335,10 +332,9 @@ function HeraldAuthGate({ children }: { children: ReactNode }) {
     </div>
   )
 
-  // Refresh Herald's profile after a sign-in. AuthDialog visibility is owned
-  // by the Surge session and must not wait for `/api/me`.
+  // The session provider triggers profile refresh after sign-in.
   return (
-    <AuthGate fallback={splash} onAuthenticated={() => void refresh()}>
+    <AuthGate fallback={splash}>
       {children}
     </AuthGate>
   )

@@ -54,28 +54,14 @@ export const chatMessagesQuery = (conversationId: string | null) =>
     enabled: conversationId != null,
   })
 
-export const workspacesQuery = () =>
+export const emailReceiversQuery = (directoryId?: string) =>
   queryOptions({
-    queryKey: ["workspaces"] as const,
-    queryFn: () => api.getWorkspaces(),
-  })
-
-export const workspaceMembersQuery = (workspaceId: string | null) =>
-  queryOptions({
-    queryKey: ["workspaceMembers", workspaceId] as const,
-    queryFn: () =>
-      workspaceId ? api.getWorkspaceMembers(workspaceId) : Promise.resolve([]),
-    enabled: workspaceId != null,
-  })
-
-export const emailReceiversQuery = () =>
-  queryOptions({
-    queryKey: ["emailReceivers"] as const,
+    queryKey: ["emailReceivers", directoryId] as const,
     queryFn: () => api.getEmailReceivers(),
   })
 
-export const emailSendersQuery = () =>
+export const emailSendersQuery = (directoryId?: string) =>
   queryOptions({
-    queryKey: ["emailSenders"] as const,
+    queryKey: ["emailSenders", directoryId] as const,
     queryFn: () => api.getEmailSenders(),
   })

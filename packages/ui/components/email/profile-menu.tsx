@@ -12,6 +12,7 @@ import {
   HelpCircle,
   Check,
   Globe,
+  Users,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
@@ -48,7 +49,7 @@ type Props = {
 export function ProfileMenu({ onOpenSettings }: Props) {
   const { settings, updateSettings, resolvedTheme } = useSettings()
   const { user } = useAuth()
-  const { logout } = useSurgeAuth()
+  const { logout, client } = useSurgeAuth()
   const { t } = useTranslation()
 
   const ThemeIcon =
@@ -203,6 +204,10 @@ export function ProfileMenu({ onOpenSettings }: Props) {
             <p className="truncate text-[11px] text-muted-foreground">{user.address}</p>
           </div>
         )}
+        <DropdownMenuItem onSelect={() => window.location.assign(client.loginUrl(window.location.href, { intent: "add_account" }))}>
+          <Users className="h-4 w-4" />
+          {t("profileMenu.switchAccount")}
+        </DropdownMenuItem>
         <DropdownMenuItem
           variant="destructive"
           onSelect={() => logout()}

@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => {
       // imports @squircle-js/react, whose package.json says "type": "module" but
       // whose `main` is CommonJS — Node's native import can't see its named
       // exports, while Vite's resolver picks the ESM `module` entry.
-      noExternal: ['react-i18next', 'i18next', /^@charlotte-ui\//, '@squircle-js/react'],
+      noExternal: ['@panit/surge-auth-react', '@jsr/panit__surge-auth-react', 'react-i18next', 'i18next', /^@charlotte-ui\//, '@squircle-js/react'],
     },
     server: {
       // Keep AGENTS.md's https://localhost.panit.dev browser-testing flow working.

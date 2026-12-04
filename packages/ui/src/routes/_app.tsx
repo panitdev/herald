@@ -18,7 +18,6 @@ import { NewDropDialog } from "@/components/drop/new-drop-dialog"
 import { useSettings } from "@/lib/settings-store"
 import { useAuth } from "@/lib/auth-store"
 import { DropStoreProvider, useDropStore } from "@/lib/drop-store"
-import { WorkspaceStoreProvider } from "@/lib/workspace-store"
 import { connectRealtimeSync, refreshSyncStateNow, sendMail } from "@/lib/api"
 import {
   AppChromeContext,
@@ -41,9 +40,7 @@ function AppLayout() {
 
   return (
     <DropStoreProvider userId={userId}>
-      <WorkspaceStoreProvider>
-        <AppLayoutInner />
-      </WorkspaceStoreProvider>
+      <AppLayoutInner key={userId} />
     </DropStoreProvider>
   )
 }

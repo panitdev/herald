@@ -12,7 +12,8 @@ export type AuthMode = "inline" | "redirect"
 
 export type PublicEnv = {
   apiUrl?: string
-  mailDomain?: string
+  authRegistrationDomain?: string
+  authPassphraseDomains?: string
   authMode?: AuthMode
 }
 
@@ -31,7 +32,8 @@ function readRuntimeEnv(): PublicEnv {
 
   return {
     apiUrl: env?.VITE_API_URL ?? env?.API_URL,
-    mailDomain: env?.VITE_MAIL_DOMAIN ?? env?.MAIL_DOMAIN,
+    authRegistrationDomain: env?.VITE_AUTH_REGISTRATION_DOMAIN ?? env?.AUTH_REGISTRATION_DOMAIN,
+    authPassphraseDomains: env?.VITE_AUTH_PASSPHRASE_DOMAINS ?? env?.AUTH_PASSPHRASE_DOMAINS,
     authMode: (env?.VITE_AUTH_MODE ?? env?.AUTH_MODE) as AuthMode | undefined,
   }
 }
@@ -44,8 +46,8 @@ export const API_URL = trimTrailingSlash(
     "https://herald-api.panit.dev"
 )
 
-export const MAIL_DOMAIN =
-  runtimeEnv.mailDomain ?? import.meta.env.VITE_MAIL_DOMAIN ?? "panit.dev"
+export const AUTH_REGISTRATION_DOMAIN = runtimeEnv.authRegistrationDomain ?? import.meta.env.VITE_AUTH_REGISTRATION_DOMAIN
+export const AUTH_PASSPHRASE_DOMAINS = (runtimeEnv.authPassphraseDomains ?? import.meta.env.VITE_AUTH_PASSPHRASE_DOMAINS ?? "").split(",").filter(Boolean)
 
 export const AUTH_MODE: AuthMode =
   runtimeEnv.authMode ??

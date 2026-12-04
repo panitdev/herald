@@ -20,7 +20,8 @@ const meta = {
             id: "user-story",
             address: "you@panit.dev",
             addresses: ["you@panit.dev"],
-            username: "you",
+            directoryId: "directory-story",
+          identityId: "identity-story",
             displayName: "You",
             avatarUrl: null,
           }}

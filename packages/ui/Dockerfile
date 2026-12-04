@@ -8,6 +8,7 @@ FROM oven/bun:1 AS builder
 WORKDIR /app
 
 COPY package.json bun.lock ./
+COPY patches ./patches
 COPY packages/ui/package.json ./packages/ui/package.json
 RUN bun install --frozen-lockfile
 

@@ -100,7 +100,8 @@
     "helpAndShortcuts": "Help & shortcuts",
     "keyboardShortcutsTitle": "Keyboard shortcuts",
     "keyboardShortcutsDescription": "Press ? anywhere to view.",
-    "signOut": "Sign out"
+    "signOut": "Sign out",
+    "switchAccount": "Switch account"
   },
   "settings": {
     "title": "Settings",
@@ -135,7 +136,8 @@
       "profilePhotoUpdated": "Profile photo updated",
       "couldNotUpdatePhoto": "Could not update photo",
       "addressAdded": "Address added",
-      "couldNotAddAddress": "Could not add address"
+      "couldNotAddAddress": "Could not add address",
+      "directory": "Directory"
     },
     "appearance": {
       "theme": "Theme",
@@ -270,10 +272,32 @@
     "clipboardFailed": "Could not read clipboard"
   },
   "auth": {
+    "signIn": "Sign in",
+    "description": "Use your Surge account to open Herald.",
+    "identifier": "Username or email",
+    "password": "Password",
+    "newPassword": "New password",
+    "passphrase": "Passphrase",
+    "code": "Authenticator code",
+    "continue": "Continue",
+    "verify": "Verify",
+    "usePassword": "Use password",
+    "usePassphrase": "Use passphrase",
+    "resetPassword": "Reset password",
+    "createAccount": "Create account",
+    "changeAccount": "Change account",
+    "working": "Working…",
+    "errors": {
+      "invalid_credentials": "Incorrect account or password.",
+      "invalid_totp": "Incorrect authenticator code.",
+      "username_taken": "This name is already taken.",
+      "signup_not_allowed": "This directory does not allow self-service signup.",
+      "unexpected_response": "Sign-in could not be completed. Please try again."
+    },
     "restoringCachedMail": "Restoring cached mail",
-    "restoringCachedMailBody": "Reopening your last synced mailbox snapshot.",
+    "restoringCachedMailBody": "Reloading your local mailbox state before background refresh.",
     "loadingHerald": "Loading Herald",
-    "checkingSession": "Checking your session."
+    "checkingSession": "Checking your session…"
   },
   "app": {
     "offline": "Offline. Cached mail is available, but sending and refresh require a connection.",
@@ -321,7 +345,7 @@
       "failed": "Something went wrong",
       "system": "System",
       "inactive": "Inactive",
-      "needsAdmin": "You need admin access in this workspace to make changes here."
+      "needsAdmin": "Operators manage mail units for this directory."
     },
     "switcher": {
       "open": "Switch workspace",
