@@ -56,15 +56,15 @@ impl InboundWorkerFactory for HttpWorkerFactory {
 pub struct HttpWorkerClient {
     http: reqwest::Client,
     worker_url: String,
-    internal_secret: String,
+    token: String,
 }
 
 impl HttpWorkerClient {
-    pub fn new(http: reqwest::Client, worker_url: String, internal_secret: String) -> Self {
+    pub fn new(http: reqwest::Client, worker_url: String, token: String) -> Self {
         Self {
             http,
             worker_url,
-            internal_secret,
+            token,
         }
     }
 }
@@ -75,7 +75,7 @@ impl InboundWorkerClient for HttpWorkerClient {
         let items = self
             .http
             .get(format!("{}/internal/unprocessed", self.worker_url))
-            .bearer_auth(&self.internal_secret)
+            .bearer_auth(&self.token)
             .send()
             .await?
             .error_for_status()?
@@ -88,7 +88,7 @@ impl InboundWorkerClient for HttpWorkerClient {
         let bytes = self
             .http
             .get(format!("{}/internal/unprocessed/{}", self.worker_url, key))
-            .bearer_auth(&self.internal_secret)
+            .bearer_auth(&self.token)
             .send()
             .await?
             .error_for_status()?
@@ -100,7 +100,7 @@ impl InboundWorkerClient for HttpWorkerClient {
     async fn delete_unprocessed(&self, key: &str) -> Result<(), AppError> {
         self.http
             .delete(format!("{}/internal/unprocessed/{}", self.worker_url, key))
-            .bearer_auth(&self.internal_secret)
+            .bearer_auth(&self.token)
             .send()
             .await?
             .error_for_status()?;

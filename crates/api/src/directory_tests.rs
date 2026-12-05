@@ -27,7 +27,7 @@ use std::sync::{
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-async fn scratch() -> (
+pub(crate) async fn scratch() -> (
     AppState,
     AsyncPgConnection,
     String,
@@ -91,16 +91,12 @@ async fn scratch() -> (
     .unwrap();
     let config = Config {
         database_url: database_url.clone(),
-        internal_secret: "existing-worker-token".into(),
-        worker_url: "https://worker.test".into(),
         surge_mode: SurgeMode::Remote {
             url: surge_url.clone(),
             service_token: "domain-reader".into(),
         },
         surge_cookie_domain: "localhost".into(),
         surge_session_ttl_hours: 1,
-        system_receiver_domain: "tenant.test".into(),
-        system_directory_id: DEFAULT_DIRECTORY_ID,
         blob_store_root: std::path::PathBuf::from("/tmp/herald-directory-tests"),
         api_port: 0,
         cors_origins: vec!["http://localhost:3000".into()],
@@ -152,7 +148,7 @@ async fn scratch() -> (
     (state, admin, name, server, reply, hits)
 }
 
-async fn cleanup(
+pub(crate) async fn cleanup(
     state: AppState,
     mut admin: AsyncPgConnection,
     name: String,
@@ -299,113 +295,40 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
     cleanup(state, admin, name, server).await;
 }
 
-#[tokio::test]
-#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
-async fn bootstrap_requires_surge_verification_and_preserves_worker_identity() {
-    let (state, admin, name, server, reply, _) = scratch().await;
-    {
-        let mut conn = state.db.get().await.unwrap();
-        for invalid in [
-            json!({"name":"tenant.test", "directory_id": DEFAULT_DIRECTORY_ID, "verified_at": null}),
-            json!({"name":"tenant.test", "directory_id": Uuid::new_v4(), "verified_at":"2026-12-01T00:00:00Z"}),
-        ] {
-            reply.write().await.1 = invalid;
-            let err = receivers::ensure_system_receiver(&state, &TestDns(true))
-                .await
-                .unwrap_err();
-            assert!(err.to_string().contains("tenant.test"));
-            assert!(err.to_string().contains(&DEFAULT_DIRECTORY_ID.to_string()));
-            assert_eq!(
-                email_receivers::table
-                    .count()
-                    .get_result::<i64>(&mut conn)
-                    .await
-                    .unwrap(),
-                0
-            );
-        }
-        reply.write().await.0 = StatusCode::FORBIDDEN;
-        assert!(matches!(
-            receivers::ensure_system_receiver(&state, &TestDns(true)).await,
-            Err(AppError::ServiceUnavailable(_))
-        ));
-        *reply.write().await = (
-            StatusCode::OK,
-            json!({"name":"tenant.test", "directory_id":DEFAULT_DIRECTORY_ID, "verified_at":"2026-12-01T00:00:00Z"}),
-        );
-        let token_hash = receivers::hash_token(&state.config.internal_secret);
-        diesel::insert_into(email_receivers::table)
-            .values(&crate::models::email_receiver::NewEmailReceiver {
-                id: 900,
-                directory_id: DEFAULT_DIRECTORY_ID,
-                display_name: "Existing deployment receiver",
-                config: json!({}),
-                secret: None,
-                inbound_token_hash: &token_hash,
-                inbound_token_hint: "-token",
-            })
-            .execute(&mut conn)
-            .await
-            .unwrap();
-        let first = receivers::ensure_system_receiver(&state, &TestDns(true))
-            .await
-            .unwrap();
-        assert_eq!(first.id, 900);
-        let repeated = receivers::ensure_system_receiver(&state, &TestDns(true))
-            .await
-            .unwrap();
-        assert_eq!(first.id, repeated.id);
-        assert_eq!(
-            first.inbound_token_hash,
-            receivers::hash_token(&state.config.internal_secret)
-        );
-        assert_eq!(
-            receivers::authenticate(&state, &state.config.internal_secret)
-                .await
-                .unwrap()
-                .id,
-            first.id
-        );
-        assert!(receivers::is_system(&state, &repeated));
-        let mut ordinary = repeated.clone();
-        ordinary.inbound_token_hash = "ordinary".into();
-        assert!(!receivers::is_system(&state, &ordinary));
-        // One receiver per directory: a second one is refused by the schema.
-        assert!(diesel::insert_into(email_receivers::table)
-            .values(&crate::models::email_receiver::NewEmailReceiver {
-                id: 901,
-                directory_id: DEFAULT_DIRECTORY_ID,
-                display_name: "Second receiver",
-                config: json!({}),
-                secret: None,
-                inbound_token_hash: "second",
-                inbound_token_hint: "second",
-            })
-            .execute(&mut conn)
-            .await
-            .is_err());
-        let mut rotated = state.clone();
-        rotated.config.internal_secret = "rotated-worker-token".into();
-        assert_eq!(
-            receivers::ensure_system_receiver(&rotated, &TestDns(true))
-                .await
-                .unwrap()
-                .id,
-            first.id
-        );
-        assert_eq!(
-            receivers::system_receiver(&mut conn, &rotated)
-                .await
-                .unwrap()
-                .unwrap()
-                .id,
-            first.id
-        );
+/// The token the tests' deployment receiver keeps from its worker.
+pub(crate) const WORKER_TOKEN: &str = "existing-worker-token";
+
+/// Unit administration over the test state, as the CLI builds it.
+pub(crate) fn units(state: &AppState) -> crate::units::Units {
+    crate::units::Units {
+        db: state.db.clone(),
+        ids: state.ids.clone(),
+        surge: state.surge.clone(),
+        workers: state.workers.clone(),
     }
-    cleanup(state, admin, name, server).await;
 }
 
-fn mail_records() -> Value {
+/// The default directory's receiver, created through the service layer with
+/// the worker's existing token.
+pub(crate) async fn create_receiver(
+    state: &AppState,
+) -> crate::models::email_receiver::EmailReceiverRecord {
+    let (view, token) = units(state)
+        .create_receiver(
+            DEFAULT_DIRECTORY_ID,
+            "https://worker.test",
+            None,
+            crate::units::TokenSource::Existing(WORKER_TOKEN.into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(token, None, "an existing token is never echoed");
+    receivers::load(state, view.id.parse().unwrap())
+        .await
+        .unwrap()
+}
+
+pub(crate) fn mail_records() -> Value {
     json!([
         {"purpose":"mx", "name":"tenant.test", "record_type":"MX", "value":"10 mx.tenant.test."},
         {"purpose":"spf", "name":"tenant.test", "record_type":"TXT", "value":"v=spf1 -all"},
@@ -414,7 +337,7 @@ fn mail_records() -> Value {
     ])
 }
 
-struct TestDns(bool);
+pub(crate) struct TestDns(pub bool);
 #[async_trait::async_trait]
 impl crate::mail_domains::Dns for TestDns {
     async fn lookup(
@@ -438,7 +361,7 @@ impl crate::mail_domains::Dns for TestDns {
 }
 
 /// Every record passes except MX, which points elsewhere.
-struct NoMxDns;
+pub(crate) struct NoMxDns;
 #[async_trait::async_trait]
 impl crate::mail_domains::Dns for NoMxDns {
     async fn lookup(
@@ -454,7 +377,7 @@ impl crate::mail_domains::Dns for NoMxDns {
 }
 
 /// Every lookup fails the way a timeout or SERVFAIL does.
-struct BrokenDns;
+pub(crate) struct BrokenDns;
 #[async_trait::async_trait]
 impl crate::mail_domains::Dns for BrokenDns {
     async fn lookup(
@@ -620,9 +543,7 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
     let (mut state, admin, name, server, reply, _) = scratch().await;
     let worker = Arc::new(MockWorkerClient::new());
     state.workers = Arc::new(Factory(worker.clone()));
-    let receiver = receivers::ensure_system_receiver(&state, &TestDns(true))
-        .await
-        .unwrap();
+    let receiver = create_receiver(&state).await;
     let verified = reply.read().await.1.clone();
     {
         let mut conn = state.db.get().await.unwrap();
@@ -680,20 +601,14 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
         mail_domains::reconcile(&state, &TestDns(true))
             .await
             .unwrap();
-        // Restart must still admit recovery when the deployment domain is gone.
-        // The receiver stays enabled (the operator's switch) but is not live.
-        let restarted = receivers::ensure_system_receiver(&state, &TestDns(true))
-            .await
-            .unwrap();
+        // Recovery is still admitted when the directory's domain is gone. The
+        // receiver stays enabled (the operator's switch) but is not live.
+        let restarted = receivers::load(&state, receiver.id).await.unwrap();
         assert!(restarted.enabled);
         assert!(!crate::mail_domains::receiver_live(&mut conn, &restarted)
             .await
             .unwrap());
-        assert!(
-            receivers::authenticate(&state, &state.config.internal_secret)
-                .await
-                .is_err()
-        );
+        assert!(receivers::authenticate(&state, WORKER_TOKEN).await.is_err());
         assert!(registry::resolve_sender(&state, 1, Some("tenant.test"))
             .await
             .is_err());
@@ -944,16 +859,6 @@ async fn operator_disables_survive_reconciliation() {
             receivers::authenticate(&state, "disabled-token").await,
             Err(AppError::Unauthorized(_))
         ));
-        // The bootstrap leaves it alone too.
-        let mut system = state.clone();
-        system.config.internal_secret = "disabled-token".into();
-        assert!(
-            !receivers::ensure_system_receiver(&system, &TestDns(true))
-                .await
-                .unwrap()
-                .enabled
-        );
-        assert_eq!(active(&mut conn, 1).await, (false, false));
         // Re-enabling is the operator's act, and takes effect without the job.
         conn.batch_execute(
             "UPDATE email_receivers SET enabled = true; UPDATE email_senders SET enabled = true;",

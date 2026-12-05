@@ -11,10 +11,10 @@ services:
       API_PORT: 3001
       BLOB_STORE_ROOT: /data/blobs
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
-      HERALD_INTERNAL_SECRET: ${HERALD_INTERNAL_SECRET:?HERALD_INTERNAL_SECRET must be set}
-      HERALD_WORKER_URL: ${HERALD_WORKER_URL:?HERALD_WORKER_URL must be set}
       SURGE_URL: ${SURGE_URL:-http://localhost:3000}
-      # Needs the `introspect`, `browser_proxy` and `domain_read` grants:
+      # Needs the `introspect`, `browser_proxy` and `domain_read` grants
+      # (domain_read: the reconcile job and the receiver/sender/mail commands
+      # read each directory's verified domain):
       #   surge-server svc create --name herald \
       #     --grant introspect --grant browser_proxy --grant domain_read
       # Without browser_proxy, Surge refuses the end-user address herald
@@ -27,10 +27,14 @@ services:
       # perimeter at /v1 and uses this as its allowed origin, so the API
       # refuses to start without it. Comma-separated for multiple origins.
       CORS_ORIGIN: ${CORS_ORIGIN:-https://herald.panit.dev}
-      SYSTEM_DIRECTORY_ID: ${SYSTEM_DIRECTORY_ID:-00000000-0000-0000-0000-000000000001}
-      SYSTEM_RECEIVER_DOMAIN: ${SYSTEM_RECEIVER_DOMAIN:-panit.dev}
       SNOWFLAKE_MACHINE_ID: ${SNOWFLAKE_MACHINE_ID:-1}
       SNOWFLAKE_NODE_ID: ${SNOWFLAKE_NODE_ID:-1}
+    # Receivers, senders and mail records are configured per directory with
+    # admin commands, not environment variables, e.g.
+    #   docker compose -f infra/compose.yml run --rm -T api \
+    #     receiver create <directory-id> --worker-url https://worker.example
+    # (-T so secrets piped to --token-stdin/--api-key-stdin/--secret-stdin
+    # reach the command). See internal-docs/email-units.md.
     ports:
       - "${API_HOST_PORT:-3001}:3001"
     volumes:

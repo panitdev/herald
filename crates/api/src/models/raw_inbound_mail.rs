@@ -17,7 +17,8 @@ pub struct RawInboundMail {
     pub processed_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
     /// Receiver that accepted this message. `None` for rows ingested before
-    /// receivers existed; delivery treats those as the system receiver.
+    /// receivers existed or whose receiver was deleted; such pending mail is
+    /// retained undelivered until an operator assigns a receiver.
     pub receiver_id: Option<i64>,
 }
 

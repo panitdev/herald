@@ -18,7 +18,6 @@ export function WorkspaceReceiversPage() {
             {scoped.map((receiver) => <li key={receiver.id} className="space-y-1 px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-medium">
                 {receiver.displayName}
-                {receiver.isSystem && <Badge variant="secondary">{t("workspace.common.system")}</Badge>}
                 {!receiver.isActive && <Badge variant="outline">{t("workspace.common.inactive")}</Badge>}
               </div>
               <p className="text-xs text-muted-foreground">{receiver.mailDomain ?? t("workspace.receivers.noDomain")}</p>

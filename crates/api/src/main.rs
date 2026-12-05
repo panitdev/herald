@@ -1,6 +1,6 @@
 use clap::Parser;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations};
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer};
 
 mod addresses;
 mod auth;
@@ -23,6 +23,7 @@ mod receivers;
 mod routes;
 mod schema;
 mod state;
+mod units;
 mod worker_client;
 
 use mail::{ingest_raw_mail, process_inbound_mail};
@@ -38,12 +39,18 @@ async fn main() -> anyhow::Result<()> {
 
     dotenvy::dotenv().ok();
 
+    let fmt = tracing_subscriber::fmt::layer();
+    let fmt = if cli.logs_to_stderr() {
+        fmt.with_writer(std::io::stderr).boxed()
+    } else {
+        fmt.boxed()
+    };
     tracing_subscriber::registry()
         .with(
             EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "herald_api=debug,tower_http=debug".parse().unwrap()),
         )
-        .with(tracing_subscriber::fmt::layer())
+        .with(fmt)
         .init();
 
     cli::run(cli).await

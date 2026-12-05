@@ -30,6 +30,7 @@ database, Surge access), never the server's full state.
 ```
 herald-api serve     # run the API (the Docker image's default command)
 herald-api migrate   # apply pending migrations and exit; needs only DATABASE_URL
+herald-api receiver|sender|mail ...  # a directory's mail units (see below)
 herald-api --help    # list every subcommand
 ```
 
@@ -60,22 +61,36 @@ the Rust API at `/internal/mail/inbound`. On failure it stages the raw email in
 **R2** under `inbound/`; the Rust API replays these on startup via a recovery scan.
 
 Receivers and senders belong to a **Surge directory**. A user may use only
-units in their own directory; operators administer units until Surge directory
-roles are available. The bundled worker authenticates as the deployment's system
-receiver, provisioned on startup from `HERALD_INTERNAL_SECRET`,
-`SYSTEM_RECEIVER_DOMAIN`, and `SYSTEM_DIRECTORY_ID` (default: Surge's default
-directory UUID). Startup requires Surge to report the domain verified for that
-directory; remote service tokens need `domain_read`. Existing receivers are
-suspended (not live) on verification failure so their staged mail can still be
-recovered. A directory has at most one receiver and one sender, and they serve
-the directory's single Surge-verified domain; units store no domain. Liveness
-is computed, never stored: a receiver is live while `enabled` (the operator's
-switch) and Surge, as cached in `mail_domains`, verifies its directory's
-domain; a sender also needs SPF, DKIM and DMARC to pass. MX is diagnostic only.
-One reconciliation job refreshes the cached Surge status per directory and the
-mail DNS every three minutes and never writes units; a failed Surge read or DNS
-lookup keeps the last result. Mail paths never call Surge. See
+units in their own directory; operators administer units with the
+`herald-api receiver|sender|mail` commands until Surge directory roles are
+available. The commands are thin wrappers over `crates/api/src/units/`, the
+service layer the directory-admin UI will reuse. They take a directory ID,
+never a domain: the domain is the one Surge reports verified for the directory
+(remote service tokens need `domain_read`), and creating a receiver or setting
+a sender is refused without one. Secrets come from stdin, never argv. Nothing
+is configured from the environment: there is no system receiver, no env
+sender, and no `HERALD_INTERNAL_SECRET`. A receiver has one token, used in both
+directions; the worker holds it as `HERALD_RECEIVER_TOKEN`. A directory has at
+most one receiver and one sender, and they serve the directory's single
+Surge-verified domain; units store no domain. Liveness is computed, never
+stored: a receiver is live while `enabled` (the operator's switch) and Surge,
+as cached in `mail_domains`, verifies its directory's domain; a sender also
+needs SPF, DKIM and DMARC to pass. MX is diagnostic only. One reconciliation
+job refreshes the cached Surge status per directory and the mail DNS every
+three minutes and never writes units; a failed Surge read or DNS lookup keeps
+the last result. Mail paths never call Surge. Pending mail without a receiver
+is retained, never delivered elsewhere, and `receiver delete` is refused while
+the receiver holds undelivered or staged mail. See
 `internal-docs/email-units.md`.
+
+Watershed cutover for the default directory (`D=00000000-0000-0000-0000-000000000001`):
+drop the removed env vars (`HERALD_INTERNAL_SECRET`, `HERALD_WORKER_URL`,
+`SYSTEM_*`, `RESEND_API_KEY`, `AWS_*`). The migrated deployment receiver keeps
+its token and worker URL (check `receiver list --directory $D`); on a fresh
+database keep the Cloudflare worker's current token with
+`printf %s "$OLD_SECRET" | herald-api receiver create $D --worker-url <url> --token-stdin`.
+Store the same value as the worker's `HERALD_RECEIVER_TOKEN` before deploying
+it. Then `sender set $D ...`, `mail records set $D ...`, and `mail check $D`.
 
 Run locally with:
 
@@ -113,12 +128,24 @@ each, and set up only what they need, never the server's full state.
 cargo run -p herald-api -- serve     # run the API (bun dev:api); the image's default
 cargo run -p herald-api -- migrate   # apply migrations and exit (bun db:migrate)
 cargo run -p herald-api -- --help    # list every subcommand
+
+# Mail units, per directory (ID from Surge); secrets on stdin, JSON on stdout
+herald-api receiver create <directory-id> --worker-url <url> [--name <n>] [--token-stdin]
+herald-api receiver list|rotate-token|enable|disable|delete ...
+herald-api sender set <directory-id> resend --api-key-stdin
+herald-api sender set <directory-id> ses --region <r> --access-key-id <id> --secret-stdin
+herald-api sender list|enable|disable|delete ...
+herald-api mail records set|show <directory-id> ...
+herald-api mail check <directory-id>
+
 docker compose -f infra/compose.yml run --rm api migrate   # from the image
+docker compose -f infra/compose.yml run --rm -T api receiver list   # -T to pipe secrets
 
 # Tests; the ignored ones need DATABASE_URL (see .env)
 cargo test -p herald-api --features test-provider -- --include-ignored
 cargo test -p herald-api -- --include-ignored
 cargo clippy -p herald-api --all-targets --features test-provider
+bun test:receiver && bun typecheck:receiver   # the Cloudflare worker
 ```
 
 Browser testing: run the API in Surge test mode (`SURGE_TEST_PROVIDER=true` plus

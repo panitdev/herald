@@ -1180,6 +1180,7 @@ dependencies = [
  "diesel-async",
  "diesel_migrations",
  "dotenvy",
+ "getrandom 0.3.4",
  "hex",
  "hickory-resolver",
  "mailparse",

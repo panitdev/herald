@@ -4,16 +4,12 @@ use std::path::PathBuf;
 #[derive(Clone, Debug)]
 pub struct Config {
     pub database_url: String,
-    pub internal_secret: String,
-    pub worker_url: String,
     pub surge_mode: SurgeMode,
     pub surge_cookie_domain: String,
     /// Session lifetime handed to the browser router. Embedded mode also uses
     /// it as the engine's session TTL; in remote mode the upstream
     /// surge-server owns expiry and this only describes it.
     pub surge_session_ttl_hours: u64,
-    pub system_receiver_domain: String,
-    pub system_directory_id: uuid::Uuid,
     pub blob_store_root: PathBuf,
     pub api_port: u16,
     pub cors_origins: Vec<String>,
@@ -38,44 +34,57 @@ impl SurgeMode {
     /// Reads only the Surge variables, so admin commands can reach Surge
     /// without the server's full configuration.
     pub fn from_env() -> Self {
+        Self::try_from_env().unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// `from_env` as an error rather than a panic, for admin commands.
+    pub fn try_from_env() -> Result<Self, String> {
         #[cfg(feature = "test-provider")]
         if env::var("SURGE_TEST_PROVIDER").as_deref() == Ok("true") {
-            return Self::Test;
+            return Ok(Self::Test);
         }
 
-        match env::var("SURGE_MODE").as_deref() {
+        Ok(match env::var("SURGE_MODE").as_deref() {
             Ok("embedded") => Self::Embedded {
                 pepper: env::var("SURGE_PEPPER")
-                    .expect("SURGE_PEPPER must be set in embedded mode"),
+                    .map_err(|_| "SURGE_PEPPER must be set in embedded mode".to_owned())?,
             },
             _ => Self::Remote {
                 url: env::var("SURGE_URL").unwrap_or_else(|_| "http://localhost:3000".to_owned()),
                 service_token: env::var("SURGE_SERVICE_TOKEN")
-                    .expect("SURGE_SERVICE_TOKEN must be set in remote mode"),
+                    .map_err(|_| "SURGE_SERVICE_TOKEN must be set in remote mode".to_owned())?,
             },
-        }
+        })
     }
+}
+
+/// Session lifetime in hours: `SURGE_SESSION_TTL_HOURS`, default 30 days.
+pub fn surge_session_ttl_hours() -> u64 {
+    env::var("SURGE_SESSION_TTL_HOURS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(720)
+}
+
+/// Snowflake node identity: `SNOWFLAKE_MACHINE_ID` and `SNOWFLAKE_NODE_ID`.
+pub fn snowflake_ids() -> (i32, i32) {
+    let read = |name: &str| {
+        env::var(name)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1)
+    };
+    (read("SNOWFLAKE_MACHINE_ID"), read("SNOWFLAKE_NODE_ID"))
 }
 
 impl Config {
     pub fn from_env() -> Self {
         Self {
             database_url: env::var("DATABASE_URL").expect("DATABASE_URL must be set"),
-            internal_secret: env::var("HERALD_INTERNAL_SECRET")
-                .expect("HERALD_INTERNAL_SECRET must be set"),
-            worker_url: env::var("HERALD_WORKER_URL").expect("HERALD_WORKER_URL must be set"),
             surge_mode: SurgeMode::from_env(),
             surge_cookie_domain: env::var("SURGE_COOKIE_DOMAIN")
                 .unwrap_or_else(|_| ".panit.dev".to_owned()),
-            surge_session_ttl_hours: env::var("SURGE_SESSION_TTL_HOURS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(720),
-            system_directory_id: env::var("SYSTEM_DIRECTORY_ID")
-                .map(|value| value.parse().expect("SYSTEM_DIRECTORY_ID must be a UUID"))
-                .unwrap_or(crate::directories::DEFAULT_DIRECTORY_ID),
-            system_receiver_domain: env::var("SYSTEM_RECEIVER_DOMAIN")
-                .unwrap_or_else(|_| "panit.dev".to_owned()),
+            surge_session_ttl_hours: surge_session_ttl_hours(),
             blob_store_root: env::var("BLOB_STORE_ROOT")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from("./data/blobs")),
@@ -94,14 +103,8 @@ impl Config {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default(),
-            snowflake_machine_id: env::var("SNOWFLAKE_MACHINE_ID")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1),
-            snowflake_node_id: env::var("SNOWFLAKE_NODE_ID")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1),
+            snowflake_machine_id: snowflake_ids().0,
+            snowflake_node_id: snowflake_ids().1,
         }
     }
 }

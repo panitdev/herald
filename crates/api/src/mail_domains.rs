@@ -23,6 +23,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
+    db::DbPool,
     domains,
     error::AppError,
     models::email_receiver::EmailReceiverRecord,
@@ -30,14 +31,14 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MailRecord {
     /// mx, spf, dkim (including provider identity records), or dmarc.
-    purpose: String,
-    name: String,
-    record_type: String,
-    value: String,
+    pub purpose: String,
+    pub name: String,
+    pub record_type: String,
+    pub value: String,
 }
 
 /// Per-purpose results: a purpose passes when it is configured and every
@@ -155,6 +156,37 @@ fn canonical(value: &str, kind: RecordType) -> String {
     }
 }
 
+/// A record's DNS type, provided it is a valid record of its purpose for
+/// `domain`. Needs no DNS: configuration errors are `BadRequest`.
+fn validate_record(domain: &str, record: &MailRecord) -> Result<RecordType, AppError> {
+    let kind = record_type(record)?;
+    let name = record.name.trim_end_matches('.').to_ascii_lowercase();
+    let expected_name = match record.purpose.as_str() {
+        "mx" | "spf" => name == domain,
+        "dmarc" => name == format!("_dmarc.{domain}"),
+        "dkim" => {
+            name.ends_with(&format!("._domainkey.{domain}"))
+                || name == format!("_amazonses.{domain}")
+        }
+        _ => false,
+    };
+    if !expected_name {
+        return Err(AppError::BadRequest(format!(
+            "mail record {name} is not a {} record for {domain}",
+            record.purpose
+        )));
+    }
+    Ok(kind)
+}
+
+/// Validate a whole record set for `domain` without querying DNS.
+pub fn validate_records(domain: &str, records: &[MailRecord]) -> Result<(), AppError> {
+    let domain = domain.to_ascii_lowercase();
+    records
+        .iter()
+        .try_for_each(|record| validate_record(&domain, record).map(|_| ()))
+}
+
 /// Lookup failures propagate unchanged; configuration errors are `BadRequest`.
 async fn check_records(
     domain: &str,
@@ -167,23 +199,7 @@ async fn check_records(
     let mut dkim = (false, true);
     let mut dmarc = (false, true);
     for record in records {
-        let kind = record_type(record)?;
-        let name = record.name.trim_end_matches('.').to_ascii_lowercase();
-        let expected_name = match record.purpose.as_str() {
-            "mx" | "spf" => name == domain,
-            "dmarc" => name == format!("_dmarc.{domain}"),
-            "dkim" => {
-                name.ends_with(&format!("._domainkey.{domain}"))
-                    || name == format!("_amazonses.{domain}")
-            }
-            _ => false,
-        };
-        if !expected_name {
-            return Err(AppError::BadRequest(format!(
-                "mail record {name} is not a {} record for {domain}",
-                record.purpose
-            )));
-        }
+        let kind = validate_record(domain, record)?;
         let values = dns.lookup(&record.name, kind).await?;
         let matches = values
             .iter()
@@ -212,9 +228,9 @@ async fn check_records(
 /// Missing configuration stays pending, including on a fresh deployment. A
 /// configuration error resets the checks; a DNS failure (timeout, SERVFAIL)
 /// keeps the last result and its `checked_at`, recording only the error.
-pub async fn refresh(state: &AppState, name: &str, dns: &dyn Dns) -> Result<(), AppError> {
+pub async fn refresh(db: &DbPool, name: &str, dns: &dyn Dns) -> Result<(), AppError> {
     let name = name.to_ascii_lowercase();
-    let mut conn = state.db.get().await?;
+    let mut conn = db.get().await?;
     diesel::insert_into(mail_domains::table)
         .values(mail_domains::name.eq(&name))
         .on_conflict_do_nothing()
@@ -230,7 +246,7 @@ pub async fn refresh(state: &AppState, name: &str, dns: &dyn Dns) -> Result<(), 
         Ok(records) => check_records(&name, &records, dns).await,
         Err(e) => Err(AppError::BadRequest(format!("invalid mail records: {e}"))),
     };
-    let mut conn = state.db.get().await?;
+    let mut conn = db.get().await?;
     // Do not publish a check for configuration changed while DNS was queried.
     let target = mail_domains::table
         .find(&name)
@@ -291,13 +307,13 @@ pub async fn refresh(state: &AppState, name: &str, dns: &dyn Dns) -> Result<(), 
 /// or none. Ownership is keyed by domain, so this also takes `domain` from any
 /// directory that held it before.
 pub async fn record_surge_status(
-    state: &AppState,
+    db: &DbPool,
     directory_id: Uuid,
     domain: Option<&str>,
 ) -> Result<(), AppError> {
     use diesel_async::AsyncConnection;
     let domain = domain.map(str::to_ascii_lowercase);
-    let mut conn = state.db.get().await?;
+    let mut conn = db.get().await?;
     conn.transaction::<(), AppError, _>(|conn| {
         Box::pin(async move {
             let now = chrono::Utc::now();
@@ -320,6 +336,14 @@ pub async fn record_surge_status(
                     .await?;
             }
             if let Some(name) = domain {
+                // The cache references Herald's registry; a directory Herald
+                // has not seen yet (no user, no unit) is registered here.
+                diesel::sql_query(
+                    "INSERT INTO directories (id) VALUES ($1) ON CONFLICT DO NOTHING",
+                )
+                .bind::<diesel::sql_types::Uuid, _>(directory_id)
+                .execute(conn)
+                .await?;
                 diesel::insert_into(mail_domains::table)
                     .values(mail_domains::name.eq(&name))
                     .on_conflict_do_nothing()
@@ -337,23 +361,6 @@ pub async fn record_surge_status(
         })
     })
     .await
-}
-
-/// Drop a cached claim that Surge has refused for this directory.
-pub async fn release(state: &AppState, name: &str, directory_id: Uuid) -> Result<(), AppError> {
-    let mut conn = state.db.get().await?;
-    diesel::update(
-        mail_domains::table
-            .find(name.to_ascii_lowercase())
-            .filter(mail_domains::directory_id.eq(directory_id)),
-    )
-    .set((
-        mail_domains::directory_id.eq(None::<Uuid>),
-        mail_domains::surge_checked_at.eq(chrono::Utc::now()),
-    ))
-    .execute(&mut conn)
-    .await?;
-    Ok(())
 }
 
 /// The directory's mail domain as last cached from Surge, with its checks.
@@ -423,7 +430,7 @@ async fn directories_to_check(state: &AppState) -> Result<BTreeSet<Uuid>, AppErr
 pub async fn reconcile(state: &AppState, dns: &dyn Dns) -> Result<(), AppError> {
     for directory_id in directories_to_check(state).await? {
         match domains::directory_mail_domain(&state.surge, directory_id).await {
-            Ok(domain) => record_surge_status(state, directory_id, domain.as_deref()).await?,
+            Ok(domain) => record_surge_status(&state.db, directory_id, domain.as_deref()).await?,
             Err(e) => {
                 tracing::warn!(%directory_id, error = %e, "Surge domain read failed; keeping the cached status")
             }
@@ -438,7 +445,7 @@ pub async fn reconcile(state: &AppState, dns: &dyn Dns) -> Result<(), AppError> 
         .await?;
     drop(conn);
     for name in names {
-        refresh(state, &name, dns).await?;
+        refresh(&state.db, &name, dns).await?;
     }
     Ok(())
 }

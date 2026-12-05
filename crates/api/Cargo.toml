@@ -44,3 +44,4 @@ url = "2"
 surge = { git = "https://github.com/panitdev/surge", rev = "73b6d2f00ba3ae1f651b83889ada1844bb235b84", features = ["embedded", "router"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+getrandom = "0.3"

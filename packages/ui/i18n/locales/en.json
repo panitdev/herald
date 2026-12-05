@@ -343,7 +343,6 @@
       "copyFailed": "Could not copy to clipboard",
       "loading": "Loading…",
       "failed": "Something went wrong",
-      "system": "System",
       "inactive": "Inactive",
       "needsAdmin": "Operators manage mail units for this directory."
     },

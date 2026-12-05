@@ -1169,7 +1169,6 @@ export interface EmailReceiver {
   workerUrl: string | null
   /** Last characters of the inbound token — the token itself is never readable. */
   tokenHint: string
-  isSystem: boolean
   access: UnitAccess
   /** The operator's switch. */
   enabled: boolean
@@ -1190,7 +1189,6 @@ export interface EmailSender {
   directoryId: string
   displayName: string
   fromAddress: string | null
-  isSystem: boolean
   access: UnitAccess
   hasSecret: boolean
   /** The operator's switch. */

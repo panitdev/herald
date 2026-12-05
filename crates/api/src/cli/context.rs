@@ -24,3 +24,52 @@ pub async fn run_migrations(database_url: &str) -> anyhow::Result<Vec<String>> {
     })
     .await?
 }
+
+/// Unit administration for the `receiver`, `sender` and `mail` commands: the
+/// database, Snowflake IDs, Surge access in the configured mode, and worker
+/// clients. Reads `DATABASE_URL`, the Surge variables and `SNOWFLAKE_*` only.
+pub async fn units() -> anyhow::Result<crate::units::Units> {
+    let database_url = database_url()?;
+    let mode = crate::config::SurgeMode::try_from_env().map_err(anyhow::Error::msg)?;
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .context("failed to build HTTP client")?;
+    let session_ttl =
+        std::time::Duration::from_secs(crate::config::surge_session_ttl_hours() * 3600);
+    let surge =
+        crate::domains::SurgeAccess::connect(&mode, &database_url, session_ttl, http.clone())
+            .await
+            .context("failed to build Surge access")?;
+    let (machine_id, node_id) = crate::config::snowflake_ids();
+    Ok(crate::units::Units {
+        db: crate::db::init_pool(&database_url).await,
+        ids: crate::ids::IdGen::new(machine_id, node_id),
+        surge,
+        workers: std::sync::Arc::new(crate::worker_client::HttpWorkerFactory::new(http)),
+    })
+}
+
+/// Reads one secret from `input` (the command's stdin): surrounding
+/// whitespace, including the trailing newline of `echo` or a file, is
+/// dropped. Secrets never come from argv, where `ps` and shell history see
+/// them.
+pub fn read_secret(input: &mut dyn std::io::Read, what: &str) -> anyhow::Result<String> {
+    let mut secret = String::new();
+    input
+        .read_to_string(&mut secret)
+        .with_context(|| format!("failed to read the {what} from stdin"))?;
+    let secret = secret.trim();
+    anyhow::ensure!(!secret.is_empty(), "no {what} on stdin");
+    anyhow::ensure!(
+        !secret.contains(['\n', '\r']),
+        "the {what} on stdin must be a single line"
+    );
+    Ok(secret.to_owned())
+}
+
+/// Prints a command's result as JSON on stdout; logs go to stderr.
+pub fn print_json(value: &impl serde::Serialize) -> anyhow::Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}

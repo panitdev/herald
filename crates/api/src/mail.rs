@@ -102,20 +102,39 @@ pub async fn ingest_raw_mail(
     Ok(saved.id)
 }
 
+/// Recorded on pending mail that no receiver owns.
+const UNOWNED_MAIL: &str =
+    "mail has no receiver, so no directory to deliver into; retained until an operator assigns one";
+
+/// Retry pending mail. Mail no receiver owns is not retried (it cannot be
+/// delivered anywhere) but is reported every pass, so it is never forgotten.
 pub async fn requeue_pending_inbound_mail(state: AppState) {
-    let rows: Result<Vec<i64>, AppError> = async {
+    let rows: Result<(Vec<i64>, i64), AppError> = async {
         let mut conn = state.db.get().await?;
         let ids = raw_inbound_mails::table
             .filter(raw_inbound_mails::processed_at.is_null())
+            .filter(raw_inbound_mails::receiver_id.is_not_null())
             .select(raw_inbound_mails::id)
             .load(&mut conn)
             .await?;
-        Ok(ids)
+        let unowned = raw_inbound_mails::table
+            .filter(raw_inbound_mails::processed_at.is_null())
+            .filter(raw_inbound_mails::receiver_id.is_null())
+            .count()
+            .get_result(&mut conn)
+            .await?;
+        Ok((ids, unowned))
     }
     .await;
 
     match rows {
-        Ok(ids) => {
+        Ok((ids, unowned)) => {
+            if unowned > 0 {
+                tracing::warn!(
+                    count = unowned,
+                    "pending inbound mail has no receiver and is retained undelivered; assign raw_inbound_mails.receiver_id to deliver it"
+                );
+            }
             for mail_id in ids {
                 tokio::spawn(process_inbound_mail(state.clone(), mail_id));
             }
@@ -382,19 +401,14 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
     };
 
     // Which receiver accepted this message decides where it may be delivered:
-    // only into its own directory. Rows ingested before receivers existed carry
-    // no id and fall back to the system receiver.
-    let receiver = match mail.receiver_id {
-        Some(receiver_id) => crate::receivers::load(state, receiver_id).await?,
-        None => {
-            let mut conn = state.db.get().await?;
-            crate::receivers::system_receiver(&mut conn, state)
-                .await?
-                .ok_or_else(|| {
-                    AppError::BadRequest("no receiver is configured for this message".into())
-                })?
-        }
+    // only into its own directory. A row without one (ingested before receivers
+    // existed, or whose receiver was deleted) has no directory to deliver into.
+    // Guessing one could hand mail to the wrong directory, so it stays pending,
+    // never marked processed, until an operator assigns its receiver.
+    let Some(receiver_id) = mail.receiver_id else {
+        return Err(AppError::ServiceUnavailable(UNOWNED_MAIL.into()));
     };
+    let receiver = crate::receivers::load(state, receiver_id).await?;
     let directory_id = receiver.directory_id;
 
     if mail.processed_at.is_some() {

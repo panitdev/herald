@@ -18,7 +18,6 @@ export function WorkspaceSendersPage() {
             {scoped.map((sender) => <li key={sender.id} className="space-y-1 px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-medium">
                 {sender.displayName}<Badge variant="secondary">{sender.provider}</Badge>
-                {sender.isSystem && <Badge variant="secondary">{t("workspace.common.system")}</Badge>}
                 {!sender.isActive && <Badge variant="outline">{t("workspace.common.inactive")}</Badge>}
               </div>
               <p className="text-xs text-muted-foreground">{sender.fromAddress ?? sender.mailDomain ?? t("workspace.senders.noDomain")}</p>
