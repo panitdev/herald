@@ -12,7 +12,8 @@
 			"bucket_name": "herald-inbound"
 		}
 	],
-	// HERALD_INTERNAL_SECRET must be set as a Wrangler secret:
-	//   wrangler secret put HERALD_INTERNAL_SECRET -c packages/workers-receiver/wrangler.jsonc
+	// HERALD_RECEIVER_TOKEN (the token `herald-api receiver create` or
+	// `rotate-token` issued) must be set as a Wrangler secret:
+	//   wrangler secret put HERALD_RECEIVER_TOKEN -c packages/workers-receiver/wrangler.jsonc
 	// Do NOT put it in vars — it would be committed to source control.
 }

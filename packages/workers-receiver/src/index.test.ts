@@ -25,7 +25,7 @@ function makeEnv(initial: Record<string, string>) {
   return {
     env: {
       HERALD_API_URL: 'https://api.test',
-      HERALD_INTERNAL_SECRET: secret,
+      HERALD_RECEIVER_TOKEN: secret,
       R2: {
         async list({ prefix }: { prefix: string }) {
           return {
@@ -106,5 +106,46 @@ describe('unprocessed R2 recovery endpoints', () => {
     expect(res.status).toBe(200)
     expect(store.has(key)).toBe(false)
     expect(store.has(`processed/${key.slice('inbound/'.length)}`)).toBe(true)
+  })
+})
+
+describe('receiver token', () => {
+  test('staging endpoints refuse any other token', async () => {
+    const { env } = makeEnv({})
+    const res = await worker.fetch(
+      new Request('https://worker.test/internal/unprocessed', {
+        headers: { Authorization: 'Bearer some-other-token' },
+      }),
+      env,
+    )
+    expect(res.status).toBe(401)
+  })
+
+  test('inbound mail is delivered with the same token', async () => {
+    const { env, store } = makeEnv({})
+    const calls: { url: string; authorization: string | null }[] = []
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        authorization: new Headers(init?.headers).get('Authorization'),
+      })
+      return new Response(null, { status: 200 })
+    }) as typeof fetch
+    try {
+      const message = {
+        raw: new Response('raw mime').body,
+        from: 'a@example.test',
+        to: 'b@example.test',
+        headers: new Headers(),
+      } as unknown as ForwardableEmailMessage
+      await worker.email(message, env as never, {} as ExecutionContext)
+    } finally {
+      globalThis.fetch = realFetch
+    }
+    expect(calls).toEqual([
+      { url: 'https://api.test/internal/mail/inbound', authorization: `Bearer ${secret}` },
+    ])
+    expect(store.size).toBe(0)
   })
 })
