@@ -1,8 +1,6 @@
 use bytes::Bytes;
 use chrono::Utc;
-use diesel::{
-    dsl, upsert::excluded, ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper,
-};
+use diesel::{dsl, ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -38,12 +36,28 @@ const RAW_MIME_CONTENT_TYPE: &str = "message/rfc822";
 /// Deduplication is keyed on `(raw_sha256, receiver_id)`: identical bytes
 /// reaching two receivers are two deliveries, and collapsing them would make
 /// whichever arrived second vanish.
+///
+/// `envelope_recipients` are the SMTP envelope recipients (RCPT TO) the
+/// receiver reported, or `None` when it reported none (older worker builds and
+/// staged objects without them), in which case delivery falls back to the
+/// To/Cc/Bcc headers. A receiver may hand over the same bytes once per
+/// envelope recipient; those share one row, so the envelope is unioned, and a
+/// recipient the row did not have yet reopens it (clears `processed_at`) so
+/// processing delivers to the newcomer. Delivery is idempotent per mailbox, so
+/// recipients already served are not delivered twice.
 pub async fn ingest_raw_mail(
     state: &AppState,
     raw: Bytes,
     r2_key: Option<&str>,
     receiver_id: Option<i64>,
+    envelope_recipients: Option<Vec<String>>,
 ) -> Result<i64, AppError> {
+    use diesel::{
+        dsl::sql,
+        sql_types::{Array, Nullable, Text, Timestamptz},
+        upsert::excluded,
+    };
+
     let raw_sha256 = sha256_hex(&raw);
     let raw_size = raw.len() as i64;
     let blob_key = canonical_blob_key(&raw_sha256);
@@ -60,46 +74,81 @@ pub async fn ingest_raw_mail(
         raw_size,
         r2_key,
         receiver_id,
+        envelope_recipients,
     };
 
     let mut conn = state.db.get().await?;
 
-    let saved = if r2_key.is_some() {
-        diesel::insert_into(raw_inbound_mails::table)
-            .values(&new_mail)
-            .on_conflict((
-                raw_inbound_mails::raw_sha256,
-                raw_inbound_mails::receiver_id,
-            ))
-            .do_update()
-            .set((
-                raw_inbound_mails::blob_key.eq(excluded(raw_inbound_mails::blob_key)),
-                raw_inbound_mails::raw_size.eq(excluded(raw_inbound_mails::raw_size)),
-                raw_inbound_mails::r2_key.eq(excluded(raw_inbound_mails::r2_key)),
-                raw_inbound_mails::error.eq(None::<String>),
-            ))
-            .returning(RawInboundMail::as_returning())
-            .get_result(&mut conn)
-            .await?
-    } else {
-        diesel::insert_into(raw_inbound_mails::table)
-            .values(&new_mail)
-            .on_conflict((
-                raw_inbound_mails::raw_sha256,
-                raw_inbound_mails::receiver_id,
-            ))
-            .do_update()
-            .set((
-                raw_inbound_mails::blob_key.eq(excluded(raw_inbound_mails::blob_key)),
-                raw_inbound_mails::raw_size.eq(excluded(raw_inbound_mails::raw_size)),
-                raw_inbound_mails::error.eq(None::<String>),
-            ))
-            .returning(RawInboundMail::as_returning())
-            .get_result(&mut conn)
-            .await?
-    };
+    let saved = diesel::insert_into(raw_inbound_mails::table)
+        .values(&new_mail)
+        .on_conflict((
+            raw_inbound_mails::raw_sha256,
+            raw_inbound_mails::receiver_id,
+        ))
+        .do_update()
+        .set((
+            raw_inbound_mails::blob_key.eq(excluded(raw_inbound_mails::blob_key)),
+            raw_inbound_mails::raw_size.eq(excluded(raw_inbound_mails::raw_size)),
+            raw_inbound_mails::r2_key.eq(sql::<Nullable<Text>>(
+                "COALESCE(EXCLUDED.r2_key, raw_inbound_mails.r2_key)",
+            )),
+            raw_inbound_mails::error.eq(None::<String>),
+            // Union the envelope; NULL (unknown) never erases a known one.
+            raw_inbound_mails::envelope_recipients.eq(sql::<Nullable<Array<Text>>>(
+                "CASE
+                     WHEN EXCLUDED.envelope_recipients IS NULL
+                         THEN raw_inbound_mails.envelope_recipients
+                     WHEN raw_inbound_mails.envelope_recipients IS NULL
+                         THEN EXCLUDED.envelope_recipients
+                     ELSE ARRAY(
+                         SELECT DISTINCT r FROM unnest(
+                             raw_inbound_mails.envelope_recipients
+                                 || EXCLUDED.envelope_recipients) AS r
+                         ORDER BY r)
+                 END",
+            )),
+            // A recipient the row has not served yet reopens it.
+            raw_inbound_mails::processed_at.eq(sql::<Nullable<Timestamptz>>(
+                "CASE
+                     WHEN EXCLUDED.envelope_recipients IS NULL
+                       OR EXCLUDED.envelope_recipients <@ raw_inbound_mails.envelope_recipients
+                         THEN raw_inbound_mails.processed_at
+                     ELSE NULL
+                 END",
+            )),
+        ))
+        .returning(raw_inbound_mails::id)
+        .get_result::<i64>(&mut conn)
+        .await?;
 
-    Ok(saved.id)
+    Ok(saved)
+}
+
+/// Normalize envelope recipients as reported by a receiver: trimmed, angle
+/// brackets dropped, lowercased, deduplicated and sorted. Returns `None` when
+/// nothing usable remains, meaning "envelope unknown": delivery then falls back
+/// to the message headers.
+pub fn normalize_envelope<I, S>(recipients: I) -> Option<Vec<String>>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut addresses: Vec<String> = recipients
+        .into_iter()
+        .map(|recipient| {
+            recipient
+                .as_ref()
+                .trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .trim()
+                .to_lowercase()
+        })
+        .filter(|address| !address.is_empty())
+        .collect();
+    addresses.sort();
+    addresses.dedup();
+    (!addresses.is_empty()).then_some(addresses)
 }
 
 /// Recorded on pending mail that no receiver owns.
@@ -199,6 +248,7 @@ pub async fn persist_outbound_mail(
                     raw_size,
                     r2_key: None,
                     receiver_id: None,
+                    envelope_recipients: None,
                 })
                 .returning(RawInboundMail::as_returning())
                 .get_result(conn)
@@ -433,19 +483,40 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
 
     let raw = state.blob_store.get(&raw_key).await?.bytes;
     let parsed = parse_message(&raw)?;
-    let recipient_addresses = recipient_addresses_for_delivery(&parsed.recipients);
-
-    if recipient_addresses.is_empty() {
-        return Err(AppError::BadRequest(
-            "message does not contain any deliverable recipients".into(),
-        ));
-    }
 
     let mut conn = state.db.get().await?;
     conn.transaction::<(), AppError, _>(|conn| {
         let parsed = parsed.clone();
-        let recipient_addresses = recipient_addresses.clone();
         Box::pin(async move {
+            // Lock the row: an ingest of the same bytes for another envelope
+            // recipient (an upsert on this row) either commits first, and its
+            // recipient is read here, or waits and then reopens the row for
+            // another pass. Without the lock it could reopen the row before
+            // this pass commits `processed_at`, and its recipient would be lost.
+            let locked: RawInboundMail = raw_inbound_mails::table
+                .find(mail.id)
+                .for_update()
+                .select(RawInboundMail::as_select())
+                .first(conn)
+                .await?;
+            if locked.processed_at.is_some() {
+                return Ok(());
+            }
+
+            // The envelope is where SMTP actually delivered this copy; headers
+            // may name people it was never sent to here (a list, the other
+            // recipients of a Bcc). Headers are used only when the envelope is
+            // unknown (mail ingested before receivers reported it).
+            let recipient_addresses = match locked.envelope_recipients {
+                Some(envelope) => envelope,
+                None => recipient_addresses_for_delivery(&parsed.recipients),
+            };
+            if recipient_addresses.is_empty() {
+                return Err(AppError::ServiceUnavailable(
+                    "message names no recipients; retained undelivered".into(),
+                ));
+            }
+
             // A receiver delivers only to addresses held by users of its own
             // directory. Without this, any receiver could inject mail into any inbox.
             let directory_addresses = users::table
@@ -458,9 +529,13 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
                 .load(conn)
                 .await?;
 
+            // Possibly transient (the address may not be provisioned yet), so
+            // the mail is retained pending, with its staged copy, rather than
+            // marked processed; the periodic job retries it.
             if target_addresses.is_empty() {
-                return Err(AppError::BadRequest(
-                    "no address in this receiver's directory matched recipients".into(),
+                return Err(AppError::ServiceUnavailable(
+                    "no address in this receiver's directory matched recipients; retained for retry"
+                        .into(),
                 ));
             }
 

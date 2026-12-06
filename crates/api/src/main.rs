@@ -57,8 +57,11 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// On startup: fetch any fallback-staged R2 objects that Axum may have missed
-/// during downtime and replay them. Every registered receiver stages into its
-/// own bucket, so the scan runs once per receiver that exposes an endpoint.
+/// during downtime and replay them. The scan runs once per receiver that
+/// exposes an endpoint, replaying what its worker lists as that receiver's
+/// mail. Each receiver's worker must stage into its own bucket (one Wrangler
+/// environment per receiver); as a safety net, objects the worker marked as
+/// staged by another receiver's current token are skipped, never replayed.
 async fn recover_from_r2(state: AppState) {
     use diesel::{QueryDsl, SelectableHelper};
     use diesel_async::RunQueryDsl;
@@ -81,11 +84,16 @@ async fn recover_from_r2(state: AppState) {
         }
     };
 
-    for receiver in receivers_to_scan {
-        let Some(worker) = receivers::worker_client(&state, &receiver) else {
+    for receiver in &receivers_to_scan {
+        let Some(worker) = receivers::worker_client(&state, receiver) else {
             continue;
         };
-        recover_receiver_from_r2(&state, &receiver, worker.as_ref()).await;
+        let foreign = receivers_to_scan
+            .iter()
+            .filter(|other| other.id != receiver.id)
+            .map(|other| other.inbound_token_hash.as_str())
+            .collect();
+        recover_receiver_from_r2(&state, receiver, worker.as_ref(), &foreign).await;
     }
 }
 
@@ -93,6 +101,7 @@ async fn recover_receiver_from_r2(
     state: &AppState,
     receiver: &models::email_receiver::EmailReceiverRecord,
     worker: &dyn worker_client::InboundWorkerClient,
+    foreign: &std::collections::HashSet<&str>,
 ) {
     tracing::info!(receiver_id = receiver.id, "starting R2 recovery scan");
 
@@ -103,6 +112,15 @@ async fn recover_receiver_from_r2(
             return;
         }
     };
+    let (items, foreign_count) = worker_client::retain_own(items, foreign);
+    if foreign_count > 0 {
+        tracing::warn!(
+            receiver_id = receiver.id,
+            count = foreign_count,
+            "recovery: the receiver's worker lists mail staged by another receiver; \
+             skipping it (workers sharing an R2 bucket? give each receiver its own)"
+        );
+    }
 
     tracing::info!(
         receiver_id = receiver.id,
@@ -139,7 +157,12 @@ async fn recover_receiver_from_r2(
             }
         };
 
-        let mail_id = match insert_recovered(state, &raw, &item.key, receiver.id).await {
+        // The worker recorded the envelope recipient as the object's `to`
+        // metadata; objects without it are delivered by their headers.
+        let envelope = item
+            .envelope_to()
+            .and_then(|to| mail::normalize_envelope([to]));
+        let mail_id = match insert_recovered(state, &raw, &item.key, receiver.id, envelope).await {
             Ok(id) => id,
             Err(e) => {
                 tracing::error!(key = %item.key, error = %e, "recovery: failed to insert mail");
@@ -176,12 +199,14 @@ async fn insert_recovered(
     raw: &[u8],
     r2_key: &str,
     receiver_id: i64,
+    envelope_recipients: Option<Vec<String>>,
 ) -> Result<i64, error::AppError> {
     ingest_raw_mail(
         state,
         bytes::Bytes::copy_from_slice(raw),
         Some(r2_key),
         Some(receiver_id),
+        envelope_recipients,
     )
     .await
 }

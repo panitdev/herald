@@ -240,7 +240,24 @@ async fn receivers_are_created_rotated_switched_and_one_per_directory() {
     assert!(receivers::authenticate(&state, "kept-token").await.is_ok());
 
     // Delete is refused while mail is staged in the worker or pending here.
+    // Mail another receiver's worker staged (a shared bucket) does not count.
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute(&format!(
+            "INSERT INTO directories (id) VALUES ('00000000-0000-0000-0000-000000000003');
+             INSERT INTO email_receivers (id, display_name, directory_id, inbound_token_hash)
+             VALUES (99, 'other', '00000000-0000-0000-0000-000000000003', '{}')",
+            receivers::hash_token("other-token"),
+        ))
+        .await
+        .unwrap();
+    }
     worker.seed("inbound/staged.eml", b"raw".as_ref());
+    worker.seed_marked(
+        "inbound/theirs.eml",
+        b"raw".as_ref(),
+        receivers::hash_token("other-token"),
+    );
     bad_request(
         units.delete_receiver(DEFAULT_DIRECTORY_ID, false).await,
         "stages 1",
@@ -262,6 +279,17 @@ async fn receivers_are_created_rotated_switched_and_one_per_directory() {
         units.delete_receiver(DEFAULT_DIRECTORY_ID, false).await,
         "holds 2 undelivered",
     );
+    // Past the staging check: the other receiver's object did not count.
+    worker
+        .delete_unprocessed("inbound/theirs.eml")
+        .await
+        .unwrap();
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute("DELETE FROM email_receivers WHERE id = 99")
+            .await
+            .unwrap();
+    }
     assert_eq!(
         units
             .list_receivers(Some(DEFAULT_DIRECTORY_ID))

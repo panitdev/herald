@@ -13,6 +13,10 @@ type WorkerBindings = {
   HERALD_RECEIVER_TOKEN: string
 }
 
+// Carries the SMTP envelope recipient (`message.to`) to herald's inbound
+// endpoint. Read by crates/api/src/routes/internal.rs.
+const ENVELOPE_TO_HEADER = 'X-Herald-Envelope-To'
+
 type AppEnv = { Bindings: WorkerBindings }
 type AppContext = Context<AppEnv>
 
@@ -36,7 +40,10 @@ app.get('/internal/unprocessed', async (c) => {
   const key = c.req.query('key')
   if (key) return getUnprocessedObject(c, key)
 
-  const list = await c.env.R2.list({ prefix: 'inbound/' })
+  // R2 lists custom metadata only when asked. It carries the envelope
+  // recipient (`to`) for replay and the `receiver` marker Herald uses to skip
+  // objects another receiver's worker staged.
+  const list = await c.env.R2.list({ prefix: 'inbound/', include: ['customMetadata'] })
   const items = list.objects.map((obj) => ({
     key: obj.key,
     size: obj.size,
@@ -97,6 +104,15 @@ async function deleteUnprocessedObject(
   return c.json({ ok: true, processedKey })
 }
 
+// Marks staged mail with the receiver that staged it: the hex SHA-256 of its
+// token, the digest Herald stores as the receiver's `inbound_token_hash`. Each
+// receiver's worker should stage into its own bucket; if two ever share one,
+// Herald's recovery skips objects marked with another receiver's token.
+async function receiverMarker(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
 export default {
   async email(message: ForwardableEmailMessage, env: WorkerBindings, _ctx: ExecutionContext) {
     // message.raw is a ReadableStream — wrap in Response to get arrayBuffer
@@ -109,6 +125,9 @@ export default {
         headers: {
           'Content-Type': 'message/rfc822',
           Authorization: `Bearer ${env.HERALD_RECEIVER_TOKEN}`,
+          // The SMTP envelope recipient. Herald delivers by it, not by the
+          // To/Cc/Bcc headers, which miss Bcc and mailing-list recipients.
+          [ENVELOPE_TO_HEADER]: message.to,
         },
         body: raw,
       })
@@ -131,8 +150,11 @@ export default {
       httpMetadata: { contentType: 'message/rfc822' },
       customMetadata: {
         from: message.from,
+        // The envelope recipient; Herald's recovery scan reads it from the
+        // listing's metadata and delivers the replayed mail by it.
         to: message.to,
         receivedAt: new Date().toISOString(),
+        receiver: await receiverMarker(env.HERALD_RECEIVER_TOKEN),
       },
     })
 

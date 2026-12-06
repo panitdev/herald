@@ -9,7 +9,7 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "noEmit": true,
-    "types": ["@cloudflare/workers-types"]
+    "types": ["@cloudflare/workers-types/latest"]
   },
   "include": ["src/index.ts"],
   "exclude": ["node_modules", ".wrangler", ".persist"]

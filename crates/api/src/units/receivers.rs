@@ -18,7 +18,7 @@ use crate::{
     models::email_receiver::{EmailReceiverRecord, NewEmailReceiver},
     receivers::hash_token,
     schema::{email_receivers, raw_inbound_mails},
-    worker_client::WorkerEndpoint,
+    worker_client::{retain_own, WorkerEndpoint},
 };
 
 /// Where a receiver's token comes from.
@@ -288,7 +288,19 @@ impl Units {
                 url: url.to_owned(),
                 token: token.to_owned(),
             });
-            match worker.list_unprocessed().await {
+            // Mail another receiver's worker staged (in a shared bucket) is
+            // not this receiver's to wait for.
+            let foreign: Vec<String> = email_receivers::table
+                .filter(email_receivers::id.ne(existing.id))
+                .select(email_receivers::inbound_token_hash)
+                .load(&mut conn)
+                .await?;
+            let foreign = foreign.iter().map(String::as_str).collect();
+            match worker
+                .list_unprocessed()
+                .await
+                .map(|items| retain_own(items, &foreign).0)
+            {
                 Ok(staged) if !staged.is_empty() => {
                     return Err(AppError::BadRequest(format!(
                         "the receiver's worker still stages {} message(s); let recovery ingest and deliver them first",

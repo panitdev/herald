@@ -6,10 +6,13 @@ use bytes::Bytes;
 
 use crate::{
     error::{ApiResult, AppError},
-    mail::{ingest_raw_mail, process_inbound_mail},
+    mail::{ingest_raw_mail, normalize_envelope, process_inbound_mail},
     receivers,
     state::AppState,
 };
+
+/// Header carrying the SMTP envelope recipient (`message.to` in the worker).
+pub const ENVELOPE_TO_HEADER: &str = "X-Herald-Envelope-To";
 
 /// Accept a raw message from a registered receiver.
 ///
@@ -17,6 +20,12 @@ use crate::{
 /// receiver is recorded on the raw mail row, and its directory bounds delivery:
 /// recipients are matched only against addresses held in that directory. The
 /// mail path never looks up a domain or calls Surge.
+///
+/// The worker reports the SMTP envelope recipient in `X-Herald-Envelope-To`
+/// (one address per header line; the header may repeat). When present it, not
+/// the To/Cc/Bcc headers, decides delivery, so Bcc and mailing-list mail reach
+/// the right mailbox. Without it (older worker builds) delivery falls back to
+/// the headers.
 pub async fn inbound_mail(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -30,7 +39,15 @@ pub async fn inbound_mail(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
 
-    let mail_id = ingest_raw_mail(&state, body, r2_key.as_deref(), Some(receiver.id)).await?;
+    let envelope = normalize_envelope(
+        headers
+            .get_all(ENVELOPE_TO_HEADER)
+            .iter()
+            .filter_map(|value| value.to_str().ok()),
+    );
+
+    let mail_id =
+        ingest_raw_mail(&state, body, r2_key.as_deref(), Some(receiver.id), envelope).await?;
 
     tokio::spawn(process_inbound_mail(state, mail_id));
 

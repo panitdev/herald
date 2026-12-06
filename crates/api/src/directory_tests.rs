@@ -704,6 +704,16 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
             error.is_some_and(|e| e.contains("directory")),
             "delivered across directories"
         );
+        // An unmatched recipient may be transient (not provisioned yet): the
+        // mail stays pending and its staged copy is kept, never discarded.
+        assert!(raw_inbound_mails::table
+            .find(other)
+            .select(raw_inbound_mails::processed_at)
+            .first::<Option<chrono::DateTime<chrono::Utc>>>(&mut conn)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(worker.list_unprocessed().await.unwrap().len(), 1);
         assert_eq!(
             messages::table
                 .count()
@@ -1032,7 +1042,8 @@ async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
         [Some(1), Some(2), Some(1)]
     );
 
-    // Processing is spawned by the route; wait until each row settles.
+    // Processing is spawned by the route; wait until each row settles:
+    // delivered (processed), or retained pending with an error.
     let mut settled = Vec::new();
     for (id, _) in &rows {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1043,8 +1054,8 @@ async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
                 .first::<(Option<chrono::DateTime<chrono::Utc>>, Option<String>)>(&mut conn)
                 .await
                 .unwrap();
-            if processed.is_some() {
-                settled.push(error);
+            if processed.is_some() || error.is_some() {
+                settled.push((processed.is_some(), error));
                 break;
             }
             assert!(
@@ -1054,12 +1065,15 @@ async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
-    assert_eq!(settled[0], None);
-    assert_eq!(settled[1], None);
+    assert_eq!(settled[0], (true, None));
+    assert_eq!(settled[1], (true, None));
+    // Unmatched in the receiver's directory: retained pending, not delivered.
     assert!(
-        settled[2]
-            .as_deref()
-            .is_some_and(|e| e.contains("directory")),
+        !settled[2].0
+            && settled[2]
+                .1
+                .as_deref()
+                .is_some_and(|e| e.contains("directory")),
         "delivered across directories: {:?}",
         settled[2]
     );
@@ -1086,5 +1100,325 @@ async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
     );
     api.abort();
     drop(conn);
+    cleanup(state, admin, name, server).await;
+}
+
+/// Address IDs whose mailboxes received the message ingested as `mail_id`.
+async fn delivered_to(conn: &mut AsyncPgConnection, mail_id: i64) -> Vec<i64> {
+    use crate::schema::{mailboxes, message_mailboxes, messages};
+    let mut ids = message_mailboxes::table
+        .inner_join(messages::table)
+        .inner_join(mailboxes::table)
+        .filter(messages::raw_inbound_mail_id.eq(mail_id))
+        .select(mailboxes::address_id)
+        .load::<i64>(conn)
+        .await
+        .unwrap();
+    ids.sort();
+    ids
+}
+
+type RawState = (
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<String>,
+    Option<Vec<String>>,
+);
+
+/// `(processed_at, error, envelope_recipients)` of raw mail `mail_id`.
+async fn raw_state(conn: &mut AsyncPgConnection, mail_id: i64) -> RawState {
+    use crate::schema::raw_inbound_mails;
+    raw_inbound_mails::table
+        .find(mail_id)
+        .select((
+            raw_inbound_mails::processed_at,
+            raw_inbound_mails::error,
+            raw_inbound_mails::envelope_recipients,
+        ))
+        .first(conn)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
+async fn delivery_follows_the_envelope_recipient_and_falls_back_to_headers() {
+    use crate::{
+        mail::{ingest_raw_mail, normalize_envelope, process_inbound_mail},
+        mail_domains,
+        schema::{messages, raw_inbound_mails},
+        worker_client::{
+            InboundWorkerClient, InboundWorkerFactory, MockWorkerClient, WorkerEndpoint,
+        },
+    };
+    struct Factory(Arc<MockWorkerClient>);
+    impl InboundWorkerFactory for Factory {
+        fn client_for(&self, _: &WorkerEndpoint) -> Arc<dyn InboundWorkerClient> {
+            self.0.clone()
+        }
+    }
+    let (mut state, admin, name, server, _, _) = scratch().await;
+    let worker = Arc::new(MockWorkerClient::new());
+    state.workers = Arc::new(Factory(worker.clone()));
+    let receiver = create_receiver(&state).await;
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute(
+            "INSERT INTO addresses (id, address, surge_address_id) VALUES
+            (1, 'alice@tenant.test', '00000000-0000-0000-0000-000000000011'),
+            (2, 'bob@tenant.test', '00000000-0000-0000-0000-000000000012'),
+            (3, 'carol@tenant.test', '00000000-0000-0000-0000-000000000013');
+            INSERT INTO users (id, identity_id, directory_id, address_id) VALUES
+            (1, '00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000001', 1),
+            (2, '00000000-0000-0000-0000-000000000022', '00000000-0000-0000-0000-000000000001', 2),
+            (3, '00000000-0000-0000-0000-000000000023', '00000000-0000-0000-0000-000000000001', 3);",
+        )
+        .await
+        .unwrap();
+        mail_domains::reconcile(&state, &TestDns(true))
+            .await
+            .unwrap();
+        assert!(mail_domains::receiver_live(&mut conn, &receiver)
+            .await
+            .unwrap());
+
+        // Live delivery: ingest as the route does, then process.
+        let receiver_id = receiver.id;
+        let deliver = |raw: &'static str, envelope: Option<&'static str>| {
+            let state = state.clone();
+            async move {
+                let id = ingest_raw_mail(
+                    &state,
+                    bytes::Bytes::from_static(raw.as_bytes()),
+                    None,
+                    Some(receiver_id),
+                    envelope.and_then(|to| normalize_envelope([to])),
+                )
+                .await
+                .unwrap();
+                process_inbound_mail(state.clone(), id).await;
+                id
+            }
+        };
+
+        // Bcc: the headers name only someone elsewhere; the envelope names
+        // alice (in any case, with angle brackets).
+        let bcc = deliver(
+            "From: s@example.test\r\nTo: someone@elsewhere.test\r\nSubject: bcc\r\n\r\nbody",
+            Some("<Alice@Tenant.TEST>"),
+        )
+        .await;
+        assert_eq!(delivered_to(&mut conn, bcc).await, [1]);
+        let (processed, error, envelope) = raw_state(&mut conn, bcc).await;
+        assert!(processed.is_some() && error.is_none());
+        assert_eq!(envelope, Some(vec!["alice@tenant.test".to_owned()]));
+
+        // Mailing list: To is the list, the envelope is the subscriber.
+        let list = deliver(
+            "From: s@example.test\r\nTo: team@lists.example.test\r\nList-Id: <team.lists.example.test>\r\nSubject: list\r\n\r\nbody",
+            Some("bob@tenant.test"),
+        )
+        .await;
+        assert_eq!(delivered_to(&mut conn, list).await, [2]);
+
+        // The envelope is authoritative: bob, named only in Cc, is not given
+        // the copy SMTP delivered for alice.
+        let shared = "From: s@example.test\r\nTo: alice@tenant.test\r\nCc: bob@tenant.test\r\nSubject: shared\r\n\r\nbody";
+        let first = deliver(shared, Some("alice@tenant.test")).await;
+        assert_eq!(delivered_to(&mut conn, first).await, [1]);
+        // The receiver hands over the same bytes for bob: one row, one
+        // message, a second mailbox, and alice is not delivered twice.
+        let second = deliver(shared, Some("bob@tenant.test")).await;
+        assert_eq!(second, first);
+        assert_eq!(delivered_to(&mut conn, first).await, [1, 2]);
+        assert_eq!(
+            messages::table
+                .filter(messages::raw_inbound_mail_id.eq(first))
+                .count()
+                .get_result::<i64>(&mut conn)
+                .await
+                .unwrap(),
+            1
+        );
+        let (processed, _, envelope) = raw_state(&mut conn, first).await;
+        assert_eq!(
+            envelope,
+            Some(vec![
+                "alice@tenant.test".to_owned(),
+                "bob@tenant.test".to_owned()
+            ])
+        );
+        // A repeat for a recipient already served does not reopen the row.
+        deliver(shared, Some("alice@tenant.test")).await;
+        assert_eq!(raw_state(&mut conn, first).await.0, processed);
+        assert_eq!(delivered_to(&mut conn, first).await, [1, 2]);
+
+        // No envelope recipient in the directory: retained pending, and not
+        // delivered to the header recipient either.
+        let unknown = deliver(
+            "From: s@example.test\r\nTo: alice@tenant.test\r\nSubject: unknown\r\n\r\nbody",
+            Some("dave@tenant.test"),
+        )
+        .await;
+        let (processed, error, _) = raw_state(&mut conn, unknown).await;
+        assert!(processed.is_none());
+        assert!(error.is_some_and(|e| e.contains("directory")));
+        assert!(delivered_to(&mut conn, unknown).await.is_empty());
+        // Once the address exists, the retry delivers it.
+        conn.batch_execute(
+            "INSERT INTO addresses (id, address, surge_address_id) VALUES
+            (4, 'dave@tenant.test', '00000000-0000-0000-0000-000000000014');
+            INSERT INTO users (id, identity_id, directory_id, address_id) VALUES
+            (4, '00000000-0000-0000-0000-000000000024', '00000000-0000-0000-0000-000000000001', 4);",
+        )
+        .await
+        .unwrap();
+        process_inbound_mail(state.clone(), unknown).await;
+        assert_eq!(delivered_to(&mut conn, unknown).await, [4]);
+        assert!(raw_state(&mut conn, unknown).await.0.is_some());
+
+        // The route reads the envelope the worker sends.
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            format!("Bearer {WORKER_TOKEN}").parse().unwrap(),
+        );
+        headers.insert("x-herald-envelope-to", "carol@tenant.test".parse().unwrap());
+        let routed =
+            "From: s@example.test\r\nTo: someone@elsewhere.test\r\nSubject: routed\r\n\r\nbody";
+        assert_eq!(
+            crate::routes::internal::inbound_mail(
+                State(state.clone()),
+                headers,
+                bytes::Bytes::from_static(routed.as_bytes()),
+            )
+            .await
+            .unwrap(),
+            StatusCode::OK
+        );
+        let routed_id = raw_inbound_mails::table
+            .filter(raw_inbound_mails::id.ne_all([bcc, list, first, unknown]))
+            .select(raw_inbound_mails::id)
+            .first::<i64>(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            raw_state(&mut conn, routed_id).await.2,
+            Some(vec!["carol@tenant.test".to_owned()])
+        );
+        // The route spawned processing too; processing is idempotent.
+        process_inbound_mail(state.clone(), routed_id).await;
+        assert_eq!(delivered_to(&mut conn, routed_id).await, [3]);
+
+        // Replay: an object staged with the envelope recorded is routed by it;
+        // one staged without it (no metadata, as from an older worker) falls
+        // back to its headers.
+        worker.seed_for(
+            "inbound/with-envelope.eml",
+            bytes::Bytes::from_static(b"From: s@example.test\r\nTo: team@lists.example.test\r\nSubject: staged list\r\n\r\nbody"),
+            "bob@tenant.test",
+        );
+        worker.seed(
+            "inbound/legacy.eml",
+            bytes::Bytes::from_static(b"From: s@example.test\r\nTo: carol@tenant.test\r\nBcc: alice@tenant.test\r\nSubject: staged legacy\r\n\r\nbody"),
+        );
+        crate::recover_from_r2(state.clone()).await;
+        let mut staged = Vec::new();
+        for key in ["inbound/with-envelope.eml", "inbound/legacy.eml"] {
+            staged.push(
+                raw_inbound_mails::table
+                    .filter(raw_inbound_mails::r2_key.eq(key))
+                    .select(raw_inbound_mails::id)
+                    .first::<i64>(&mut conn)
+                    .await
+                    .unwrap(),
+            );
+        }
+        let (with_envelope, legacy) = (staged[0], staged[1]);
+        assert_eq!(
+            raw_state(&mut conn, with_envelope).await.2,
+            Some(vec!["bob@tenant.test".to_owned()])
+        );
+        assert_eq!(raw_state(&mut conn, legacy).await.2, None);
+        process_inbound_mail(state.clone(), with_envelope).await;
+        process_inbound_mail(state.clone(), legacy).await;
+        assert_eq!(delivered_to(&mut conn, with_envelope).await, [2]);
+        assert_eq!(delivered_to(&mut conn, legacy).await, [1, 3]);
+        assert!(worker.list_unprocessed().await.unwrap().is_empty());
+    }
+    cleanup(state, admin, name, server).await;
+}
+
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
+async fn recovery_never_replays_mail_another_receivers_worker_staged() {
+    use crate::{
+        schema::raw_inbound_mails,
+        worker_client::{
+            InboundWorkerClient, InboundWorkerFactory, MockWorkerClient, WorkerEndpoint,
+        },
+    };
+    // Every endpoint resolves to the same staging: two receivers' workers
+    // misconfigured onto one R2 bucket.
+    struct Shared(Arc<MockWorkerClient>);
+    impl InboundWorkerFactory for Shared {
+        fn client_for(&self, _: &WorkerEndpoint) -> Arc<dyn InboundWorkerClient> {
+            self.0.clone()
+        }
+    }
+    let (mut state, admin, name, server, _, _) = scratch().await;
+    let bucket = Arc::new(MockWorkerClient::new());
+    state.workers = Arc::new(Shared(bucket.clone()));
+    let ours = create_receiver(&state).await;
+    {
+        let mut conn = state.db.get().await.unwrap();
+        conn.batch_execute(&format!(
+            "INSERT INTO directories (id) VALUES ('00000000-0000-0000-0000-000000000002')
+               ON CONFLICT DO NOTHING;
+             INSERT INTO email_receivers
+               (id, display_name, directory_id, inbound_token_hash, config, secret) VALUES
+               (9, 'theirs', '00000000-0000-0000-0000-000000000002', '{}',
+                '{{\"worker_url\":\"https://other-worker.test\"}}',
+                '{{\"worker_token\":\"their-token\"}}');",
+            receivers::hash_token("their-token"),
+        ))
+        .await
+        .unwrap();
+    }
+    let raw =
+        |to: &str| format!("From: sender@example.test\r\nTo: {to}\r\nSubject: staged\r\n\r\nbody");
+    let (our_mail, their_mail) = (raw("alice@tenant.test"), raw("bob@other.test"));
+    bucket.seed_marked(
+        "inbound/ours.eml",
+        our_mail.clone(),
+        receivers::hash_token(WORKER_TOKEN),
+    );
+    bucket.seed_marked(
+        "inbound/theirs.eml",
+        their_mail.clone(),
+        receivers::hash_token("their-token"),
+    );
+    crate::recover_from_r2(state.clone()).await;
+    {
+        let mut conn = state.db.get().await.unwrap();
+        // Keyed by content: replayed mail may already be processed, which
+        // clears its r2_key.
+        let mut replayed = raw_inbound_mails::table
+            .select((
+                raw_inbound_mails::raw_sha256,
+                raw_inbound_mails::receiver_id,
+            ))
+            .load::<(String, Option<i64>)>(&mut conn)
+            .await
+            .unwrap();
+        replayed.sort();
+        let mut expected = vec![
+            (receivers::hash_token(&our_mail), Some(ours.id)),
+            (receivers::hash_token(&their_mail), Some(9)),
+        ];
+        expected.sort();
+        // Each object is replayed once, by the receiver whose worker staged
+        // it, although both receivers' scans listed both.
+        assert_eq!(replayed, expected);
+    }
     cleanup(state, admin, name, server).await;
 }

@@ -1,4 +1,11 @@
 // packages/workers-receiver/wrangler.jsonc
+//
+// One worker deployment per receiver, each staging into its own R2 bucket:
+// Herald's recovery replays everything a receiver's worker lists as that
+// receiver's mail. The top level is the default directory's (panit.dev)
+// receiver; every other receiver gets a named environment below with its own
+// bucket, deployed with `--env <name>` (worker `herald-receiver-<name>`).
+// `r2_buckets` is not inherited by environments: each must name its own.
 {
 	"name": "herald-receiver",
 	"main": "src/index.ts",
@@ -12,8 +19,19 @@
 			"bucket_name": "herald-inbound"
 		}
 	],
+	"env": {
+		// panit.so's directory receiver.
+		"panit-so": {
+			"r2_buckets": [
+				{
+					"binding": "R2",
+					"bucket_name": "herald-inbound-panit-so"
+				}
+			]
+		}
+	},
 	// HERALD_RECEIVER_TOKEN (the token `herald-api receiver create` or
-	// `rotate-token` issued) must be set as a Wrangler secret:
-	//   wrangler secret put HERALD_RECEIVER_TOKEN -c packages/workers-receiver/wrangler.jsonc
+	// `rotate-token` issued) must be set as a Wrangler secret, per environment:
+	//   wrangler secret put HERALD_RECEIVER_TOKEN -c packages/workers-receiver/wrangler.jsonc [--env <name>]
 	// Do NOT put it in vars — it would be committed to source control.
 }

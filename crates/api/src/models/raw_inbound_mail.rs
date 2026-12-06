@@ -20,6 +20,10 @@ pub struct RawInboundMail {
     /// receivers existed or whose receiver was deleted; such pending mail is
     /// retained undelivered until an operator assigns a receiver.
     pub receiver_id: Option<i64>,
+    /// SMTP envelope recipients (lowercased) the receiver reported. `None` for
+    /// mail ingested without them, which is delivered by its To/Cc/Bcc headers.
+    #[serde(skip)]
+    pub envelope_recipients: Option<Vec<String>>,
 }
 
 #[derive(Insertable)]
@@ -31,4 +35,5 @@ pub struct NewRawInboundMail<'a> {
     pub raw_size: i64,
     pub r2_key: Option<&'a str>,
     pub receiver_id: Option<i64>,
+    pub envelope_recipients: Option<Vec<String>>,
 }

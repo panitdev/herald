@@ -59,6 +59,9 @@ The inbound email entry point lives in `packages/workers-receiver/` and runs as 
 **Cloudflare Worker** (Hono). It receives raw RFC 822 messages and POSTs them to
 the Rust API at `/internal/mail/inbound`. On failure it stages the raw email in
 **R2** under `inbound/`; the Rust API replays these on startup via a recovery scan.
+Each receiver has its own worker deployment and its own bucket: the top level of
+`wrangler.jsonc` is the default directory's (`herald-inbound`), and every other
+receiver is a named Wrangler environment with its own bucket (`--env <name>`).
 
 Receivers and senders belong to a **Surge directory**. A user may use only
 units in their own directory; operators administer units with the
@@ -91,6 +94,15 @@ database keep the Cloudflare worker's current token with
 `printf %s "$OLD_SECRET" | herald-api receiver create $D --worker-url <url> --token-stdin`.
 Store the same value as the worker's `HERALD_RECEIVER_TOKEN` before deploying
 it. Then `sender set $D ...`, `mail records set $D ...`, and `mail check $D`.
+A receiver in another directory (panit.so) needs its own worker and R2 bucket,
+never `herald-inbound` (the worker's top-level, no-`--env` deploy stays
+panit.dev's). With `-c packages/workers-receiver/wrangler.jsonc --env panit-so`
+on `wrangler deploy` and `secret put`: `wrangler r2 bucket create herald-inbound-panit-so`;
+set `HERALD_API_URL` as the existing worker has it; `wrangler deploy`;
+`herald-api receiver create <dir> --worker-url <that worker's URL>`; put the
+printed token as `wrangler secret put HERALD_RECEIVER_TOKEN`; route panit.so's
+Email Routing to `herald-receiver-panit-so` (not `herald-receiver`); then
+`mail check <dir>`. See `internal-docs/email-units.md`.
 
 Run locally with:
 

@@ -117,6 +117,7 @@ diesel::table! {
         processed_at -> Nullable<Timestamptz>,
         error        -> Nullable<Text>,
         receiver_id  -> Nullable<Int8>,
+        envelope_recipients -> Nullable<Array<Text>>,
     }
 }
 

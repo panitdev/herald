@@ -132,3 +132,12 @@ database keep the Cloudflare worker's current token with
 `printf %s "$OLD_SECRET" | herald-api receiver create $D --worker-url <url> --token-stdin`.
 Store the same value as the worker's `HERALD_RECEIVER_TOKEN` before deploying
 it. Then `sender set $D ...`, `mail records set $D ...`, and `mail check $D`.
+A receiver in another directory (panit.so) needs its own worker and R2 bucket,
+never `herald-inbound` (the worker's top-level, no-`--env` deploy stays
+panit.dev's). With `-c packages/workers-receiver/wrangler.jsonc --env panit-so`
+on `wrangler deploy` and `secret put`: `wrangler r2 bucket create herald-inbound-panit-so`;
+set `HERALD_API_URL` as the existing worker has it; `wrangler deploy`;
+`herald-api receiver create <dir> --worker-url <that worker's URL>`; put the
+printed token as `wrangler secret put HERALD_RECEIVER_TOKEN`; route panit.so's
+Email Routing to `herald-receiver-panit-so` (not `herald-receiver`); then
+`mail check <dir>`. See `internal-docs/email-units.md`.
