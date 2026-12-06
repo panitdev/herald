@@ -2762,7 +2762,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "surge"
 version = "0.1.0"
-source = "git+https://github.com/panitdev/surge?rev=73b6d2f00ba3ae1f651b83889ada1844bb235b84#73b6d2f00ba3ae1f651b83889ada1844bb235b84"
+source = "git+https://github.com/panitdev/surge?rev=fb0167d35735990b934b07461da128cd947c732b#fb0167d35735990b934b07461da128cd947c732b"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2790,7 +2790,7 @@ dependencies = [
 [[package]]
 name = "surge-engine"
 version = "0.1.0"
-source = "git+https://github.com/panitdev/surge?rev=73b6d2f00ba3ae1f651b83889ada1844bb235b84#73b6d2f00ba3ae1f651b83889ada1844bb235b84"
+source = "git+https://github.com/panitdev/surge?rev=fb0167d35735990b934b07461da128cd947c732b#fb0167d35735990b934b07461da128cd947c732b"
 dependencies = [
  "anyhow",
  "argon2",

@@ -52,7 +52,6 @@ services:
       HOST: 0.0.0.0
       PORT: 3000
       VITE_API_URL: ${VITE_API_URL:-https://herald-api.panit.dev}
-      VITE_AUTH_REGISTRATION_DOMAIN: ${VITE_AUTH_REGISTRATION_DOMAIN:-}
       VITE_AUTH_PASSPHRASE_DOMAINS: ${VITE_AUTH_PASSPHRASE_DOMAINS:-}
       # "inline" renders the auth dialog in-app; "redirect" navigates to the
       # API's /v1/login. Both are served by herald itself.

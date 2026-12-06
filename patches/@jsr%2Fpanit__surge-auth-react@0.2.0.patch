@@ -1,20 +1,20 @@
 diff --git a/_dist/src/index.d.ts b/_dist/src/index.d.ts
-index 30705b0c7588413dd4f9b4135252f506444f05da..655005eecba53af07f9ba2493c5472fbd5f5f849 100644
+index b5613dbe5309bf3288350aa912476f6b043eaf52..ad63d11e99f90ec67de6b8f20123f0d5c562027a 100644
 --- a/_dist/src/index.d.ts
 +++ b/_dist/src/index.d.ts
 @@ -1,4 +1,3 @@
  export { AuthController, isExpiredFlow } from "./controller.js";
  export type { AuthClient, AuthOptions, AuthState, ActiveFlow, Capabilities, Stage } from "./controller.js";
--export { AuthRoot, useAuth, useAuthController, AuthStage, AuthForm, AuthError, IdentifierDisplay, IdentifierInput, UsernameInput, PasswordInput, PassphraseInput, TotpInput, MethodButton, RestartButton } from "../../src/react.tsx";
+-export { AuthRoot, useAuth, useAuthController, AuthStage, AuthForm, AuthError, IdentifierDisplay, RegistrationDomain, IdentifierInput, UsernameInput, PasswordInput, PassphraseInput, TotpInput, MethodButton, RestartButton } from "../../src/react.tsx";
 -//# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
-+export { AuthRoot, useAuth, useAuthController, AuthStage, AuthForm, AuthError, IdentifierDisplay, IdentifierInput, UsernameInput, PasswordInput, PassphraseInput, TotpInput, MethodButton, RestartButton, } from "./react.js";
-diff --git a/_dist/src/react.d.ts b/_dist/src/react.d.ts
++export { AuthRoot, useAuth, useAuthController, AuthStage, AuthForm, AuthError, IdentifierDisplay, RegistrationDomain, IdentifierInput, UsernameInput, PasswordInput, PassphraseInput, TotpInput, MethodButton, RestartButton } from "./react.js";
+diff --git a/node_modules/@panit/surge-auth-react/_dist/src/react.d.ts b/_dist/src/react.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9e103ca5239e9ed374444af4a30ed4d3c1b2454a
+index 0000000000000000000000000000000000000000..dcbece64c99a277244e24db5291caea541f07baf
 --- /dev/null
 +++ b/_dist/src/react.d.ts
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,52 @@
 +import type { ButtonHTMLAttributes, FormHTMLAttributes, InputHTMLAttributes, ReactElement, ReactNode } from "react";
 +import { AuthController } from "./controller.js";
 +import type { AuthState, Stage } from "./controller.js";
@@ -32,6 +32,14 @@ index 0000000000000000000000000000000000000000..9e103ca5239e9ed374444af4a30ed4d3
 +}): ReactNode;
 +/** Display text comes from Surge, not from the identifier the user typed. */
 +export declare function IdentifierDisplay(): ReactNode;
++/**
++ * The registration domain from Surge (or the host's registrationDomain override),
++ * for the suffix beside UsernameInput. Loads it on mount; renders nothing while
++ * loading, when signup is closed, or when the signup directory has no domain.
++ */
++export declare function RegistrationDomain({ children }: {
++    children: (domain: string) => ReactNode;
++}): ReactNode;
 +/** Hosts translate errors by code, including invalid_credentials and signup_not_allowed. */
 +export declare function AuthError({ children }: {
 +    children: (error: unknown) => ReactNode;
@@ -39,7 +47,7 @@ index 0000000000000000000000000000000000000000..9e103ca5239e9ed374444af4a30ed4d3
 +/**
 + * Unstyled native form. Hosts supply labelled inputs and localized buttons.
 + * Credential values live only in the DOM and are cleared after submission.
-+ * In the identifier stage, registration binds username@registrationDomain.
++ * In the identifier stage, registration binds username@<registration domain>.
 + */
 +export declare function AuthForm({ registration, children, ...props }: Omit<FormHTMLAttributes<HTMLFormElement>, "onSubmit"> & {
 +    registration?: boolean;
@@ -60,24 +68,24 @@ index 0000000000000000000000000000000000000000..9e103ca5239e9ed374444af4a30ed4d3
 +export declare function RestartButton(props: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "type">): ReactElement;
 +export {};
 diff --git a/src/index.js b/src/index.js
-index bc3a99267cba12add61683c54e8dba069268c076..2a5aadd3f8ac3b4e04c13c438ce48cbe1d7c92fd 100644
+index 2a30d294aae5992237daef2a999713f41bf1e4fc..eff66e1959a70f6998b7a8a2e57dcfd32e81de13 100644
 --- a/src/index.js
 +++ b/src/index.js
 @@ -1,3 +1,2 @@
  export { AuthController, isExpiredFlow } from "./controller.js";
--export { AuthRoot, useAuth, useAuthController, AuthStage, AuthForm, AuthError, IdentifierDisplay, IdentifierInput, UsernameInput, PasswordInput, PassphraseInput, TotpInput, MethodButton, RestartButton } from "./react.tsx";
+-export { AuthRoot, useAuth, useAuthController, AuthStage, AuthForm, AuthError, IdentifierDisplay, RegistrationDomain, IdentifierInput, UsernameInput, PasswordInput, PassphraseInput, TotpInput, MethodButton, RestartButton } from "./react.tsx";
 -//# sourceMappingURL=index.js.map
 \ No newline at end of file
-+export { AuthRoot, useAuth, useAuthController, AuthStage, AuthForm, AuthError, IdentifierDisplay, IdentifierInput, UsernameInput, PasswordInput, PassphraseInput, TotpInput, MethodButton, RestartButton, } from "./react.js";
-diff --git a/src/react.js b/src/react.js
++export { AuthRoot, useAuth, useAuthController, AuthStage, AuthForm, AuthError, IdentifierDisplay, RegistrationDomain, IdentifierInput, UsernameInput, PasswordInput, PassphraseInput, TotpInput, MethodButton, RestartButton } from "./react.js";
+diff --git a/node_modules/@panit/surge-auth-react/src/react.js b/src/react.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0f1a73f16e5c0d39d23216d751a38e9adb90f24
+index 0000000000000000000000000000000000000000..3f7ae0a5b040e963f6313d948a6731344bf10c93
 --- /dev/null
 +++ b/src/react.js
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,124 @@
 +import { createElement as _createElement } from "react";
 +import { jsx as _jsx } from "react/jsx-runtime";
-+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
++/** @jsxRuntime automatic */ import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 +const Context = createContext(null);
 +/** Keep the controller stable (useState/useMemo). Starting happens after mount, never in SSR. */
 +export function AuthRoot({ controller, children }) {
@@ -100,6 +108,17 @@ index 0000000000000000000000000000000000000000..c0f1a73f16e5c0d39d23216d751a38e9
 +}
 +/** Display text comes from Surge, not from the identifier the user typed. */
 +export function IdentifierDisplay() { return useAuth().identifierDisplay; }
++/**
++ * The registration domain from Surge (or the host's registrationDomain override),
++ * for the suffix beside UsernameInput. Loads it on mount; renders nothing while
++ * loading, when signup is closed, or when the signup directory has no domain.
++ */
++export function RegistrationDomain({ children }) {
++    const controller = useAuthController();
++    const { registration } = useAuth();
++    useEffect(() => { void controller.loadRegistration(); }, [controller]);
++    return registration?.enabled && registration.domain ? children(registration.domain) : null;
++}
 +/** Hosts translate errors by code, including invalid_credentials and signup_not_allowed. */
 +export function AuthError({ children }) {
 +    const { error } = useAuth();
@@ -108,7 +127,7 @@ index 0000000000000000000000000000000000000000..c0f1a73f16e5c0d39d23216d751a38e9
 +/**
 + * Unstyled native form. Hosts supply labelled inputs and localized buttons.
 + * Credential values live only in the DOM and are cleared after submission.
-+ * In the identifier stage, registration binds username@registrationDomain.
++ * In the identifier stage, registration binds username@<registration domain>.
 + */
 +export function AuthForm({ registration = false, children, ...props }) {
 +    const auth = useAuth();

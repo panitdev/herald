@@ -53,7 +53,6 @@ function getPublicEnv(): PublicEnv {
         import.meta.env.VITE_API_URL ??
         "https://herald-api.panit.dev"
     ),
-    authRegistrationDomain: env.VITE_AUTH_REGISTRATION_DOMAIN ?? env.AUTH_REGISTRATION_DOMAIN ?? import.meta.env.VITE_AUTH_REGISTRATION_DOMAIN,
     authPassphraseDomains: env.VITE_AUTH_PASSPHRASE_DOMAINS ?? env.AUTH_PASSPHRASE_DOMAINS ?? import.meta.env.VITE_AUTH_PASSPHRASE_DOMAINS,
     authMode: (
       env.VITE_AUTH_MODE ??

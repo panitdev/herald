@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { SurgeError, type FlowResult, type SurgeClient } from "@panit/surge-client"
+import { SurgeError, type FlowResult, type RegistrationInfo, type SurgeClient } from "@panit/surge-client"
 import {
   AuthController, AuthRoot, AuthStage, AuthForm, AuthError,
   IdentifierInput, IdentifierDisplay, PasswordInput, TotpInput,
@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@charlotte-ui/dialog"
 import { Button } from "@charlotte-ui/button"
 import { inlineAuthOptions } from "@/lib/inline-auth"
-import { AUTH_REGISTRATION_DOMAIN, AUTH_PASSPHRASE_DOMAINS } from "@/lib/env"
+import { AUTH_PASSPHRASE_DOMAINS } from "@/lib/env"
 
 const inputClass = "mt-1 mb-4 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 const methodClass = "text-sm text-muted-foreground underline underline-offset-4 disabled:opacity-50"
@@ -21,11 +21,20 @@ export function SignIn({ client, onAuthenticated, mark, dismissible = false }: {
   dismissible?: boolean
 }) {
   const [open, setOpen] = useState(true)
-  const [controller] = useState(() => new AuthController({
-    client,
-    mode: "inline",
-    ...inlineAuthOptions(AUTH_REGISTRATION_DOMAIN, AUTH_PASSPHRASE_DOMAINS),
-  }))
+  const [{ controller, registration }] = useState(() => {
+    const registration: { current: RegistrationInfo | null } = { current: null }
+    const controller = new AuthController({
+      client,
+      mode: "inline",
+      ...inlineAuthOptions(() => registration.current, AUTH_PASSPHRASE_DOMAINS),
+    })
+    return { controller, registration }
+  })
+  useEffect(() => {
+    // Read outside controller.loadRegistration(), which reports a failure as the
+    // flow's error: an unreadable endpoint must only hide Create account.
+    client.getRegistration().then((info) => { registration.current = info }, () => {})
+  }, [client, registration])
   const { t } = useTranslation()
   return (
     <Dialog open={open} onOpenChange={(next) => { if (dismissible) setOpen(next) }}>

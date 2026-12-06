@@ -66,17 +66,27 @@ test("expired credentials discard the binding and return to identifier", async (
 })
 
 test("optional methods follow domain policy for known and unknown identifiers", () => {
-  const { capabilities } = inlineAuthOptions("open.test", ["open.test"])
+  const { capabilities } = inlineAuthOptions(() => ({ enabled: true, domain: "open.test" }), ["open.test"])
   for (const identifier_display of ["known@open.test", "unknown@open.test"]) {
     expect(capabilities!({ ...identified, next: "password", identifier_display })).toEqual({ registration: true, passphrase: true })
   }
   expect(capabilities!({ ...identified, next: "password" })).toEqual({ registration: false, passphrase: false })
 })
 
+test("Create account follows Surge's registration answer, not a host domain", () => {
+  const open = { next: "password" as const, identifier_display: "jane@open.test" }
+  expect(inlineAuthOptions().capabilities!(open).registration).toBe(false)
+  expect(inlineAuthOptions(() => null).capabilities!(open).registration).toBe(false)
+  expect(inlineAuthOptions(() => ({ enabled: false, domain: "open.test" })).capabilities!(open).registration).toBe(false)
+  expect(inlineAuthOptions(() => ({ enabled: true, domain: null })).capabilities!(open).registration).toBe(false)
+  expect(inlineAuthOptions(() => ({ enabled: true, domain: "other.test" })).capabilities!(open).registration).toBe(false)
+  expect(inlineAuthOptions(() => ({ enabled: true, domain: "Open.Test" })).capabilities!(open).registration).toBe(true)
+})
+
 test("registration and recovery submit credentials without resending a username", async () => {
   for (const method of ["register", "recover", "passphrase"] as const) {
     const { client, requests } = transport([flow, identified, success])
-    const auth = new AuthController({ client, ...inlineAuthOptions("tenant.test", ["tenant.test"]) })
+    const auth = new AuthController({ client, ...inlineAuthOptions(() => ({ enabled: true, domain: "tenant.test" }), ["tenant.test"]) })
     await auth.start()
     await auth.identify("jane.doe@tenant.test")
     auth.choose(method)

@@ -1,7 +1,7 @@
 # Herald sign-in
 
 Herald uses `@panit/surge-client` 0.3 and the headless flow controller and React
-parts from `@panit/surge-auth-react`. The identifier is submitted once to
+parts from `@panit/surge-auth-react` 0.2. The identifier is submitted once to
 `/v1/flows/{id}/identify`; password, passphrase, registration and TOTP requests
 use the resulting flow binding. Expired flows restart at the identifier step.
 
@@ -34,12 +34,13 @@ insufficient. Herald's remote service token also needs `browser_proxy`. For a
 multi-app deployment with a hosted Auth UI, use redirect mode instead of changing
 the credential-entry origin for other applications.
 
-The 0.3 identify response does not expose directory capabilities. Optional inline
-methods are therefore hidden unless the operator supplies explicit policy:
+The identify response does not expose directory capabilities, so Herald derives
+the optional inline methods from policy rather than from the account:
 
-- `AUTH_REGISTRATION_DOMAIN` / `VITE_AUTH_REGISTRATION_DOMAIN`: a verified domain
-  of an **open, self-service** directory. After identifying an address in that
-  domain, the user can choose Create account. Leave unset for managed directories.
+- Create account is offered after identifying an address in the domain Surge
+  reports from `GET /v1/registration` while self-service signup is open. Herald
+  keeps no registration domain of its own; when the endpoint cannot be read, the
+  option stays hidden and sign-in is unaffected.
 - `AUTH_PASSPHRASE_DOMAINS` / `VITE_AUTH_PASSPHRASE_DOMAINS`: comma-separated domains
   whose directory policy permits passphrase sign-in and recovery.
 
@@ -49,8 +50,9 @@ are composed from usernames or a deployment mail domain.
 
 ## Package patch
 
-`surge-auth-react` 0.1.0's npm tarball exports uncompiled TSX with `npm:` React
-imports and lacks React declarations. The root Bun patch supplies the compiled
-React module and declarations and corrects the exports. Keep `patches/` in Docker's
-build context before `bun install --frozen-lockfile`. Remove the patch once a
-published upstream release includes these npm artifacts.
+`surge-auth-react` 0.2.0's npm tarball still exports its React module as
+uncompiled TSX with `npm:` React imports and without declarations. The root Bun
+patch supplies the compiled React module and declarations and corrects the
+exports. Keep `patches/` in Docker's build context before
+`bun install --frozen-lockfile`. Remove the patch once a published upstream
+release includes these npm artifacts.
