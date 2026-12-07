@@ -222,7 +222,8 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap",
       },
-      // Favicon — Herald brand from ui.registry.panit.dev
+      // Favicon — Herald mark (public/brand)
+      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
       {
         rel: "icon",
         href: "/favicon-32x32.png",
