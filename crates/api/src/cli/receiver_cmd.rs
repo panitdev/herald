@@ -15,6 +15,9 @@ pub enum ReceiverCommand {
     List(ListArgs),
     /// Replace the receiver's token. Give the worker the new token next.
     RotateToken(RotateArgs),
+    /// Point the receiver at another worker, keeping its token. Refused while
+    /// the current worker stages mail.
+    SetWorkerUrl(SetWorkerUrlArgs),
     /// Let the receiver accept and deliver mail again.
     Enable(DirectoryArg),
     /// Refuse inbound mail (the worker stages it) and hold accepted mail.
@@ -58,6 +61,17 @@ pub struct RotateArgs {
     /// Read the new token from stdin instead of generating one.
     #[arg(long)]
     pub token_stdin: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetWorkerUrlArgs {
+    pub directory_id: Uuid,
+    /// The new worker's base URL. The worker must hold the receiver's token.
+    pub worker_url: String,
+    /// Change even when the current worker's staging cannot be read. Mail it
+    /// still stages is then not recovered unless the receiver is pointed back.
+    #[arg(long)]
+    pub allow_unreachable_worker: bool,
 }
 
 #[derive(Debug, Args)]
@@ -125,6 +139,15 @@ async fn execute(
                 .await?;
             print_with_token(receiver, token)
         }
+        ReceiverCommand::SetWorkerUrl(args) => context::print_json(
+            &units
+                .set_receiver_worker_url(
+                    args.directory_id,
+                    &args.worker_url,
+                    args.allow_unreachable_worker,
+                )
+                .await?,
+        ),
         ReceiverCommand::Enable(args) => {
             context::print_json(&units.set_receiver_enabled(args.directory_id, true).await?)
         }

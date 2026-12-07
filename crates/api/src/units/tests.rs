@@ -239,6 +239,53 @@ async fn receivers_are_created_rotated_switched_and_one_per_directory() {
     assert!(enabled.enabled && enabled.live);
     assert!(receivers::authenticate(&state, "kept-token").await.is_ok());
 
+    // Repointing the worker keeps the token, and is refused while the
+    // current worker stages mail Herald could then no longer drain.
+    worker.seed("inbound/repoint.eml", b"raw".as_ref());
+    bad_request(
+        units
+            .set_receiver_worker_url(DEFAULT_DIRECTORY_ID, "https://w3.test/", false)
+            .await,
+        "stages 1",
+    );
+    worker
+        .delete_unprocessed("inbound/repoint.eml")
+        .await
+        .unwrap();
+    bad_request(
+        units
+            .set_receiver_worker_url(DEFAULT_DIRECTORY_ID, "worker.test", false)
+            .await,
+        "worker URL",
+    );
+    let moved = units
+        .set_receiver_worker_url(DEFAULT_DIRECTORY_ID, "https://w3.test/", false)
+        .await
+        .unwrap();
+    assert_eq!(moved.worker_url.as_deref(), Some("https://w3.test"));
+    assert!(receivers::authenticate(&state, "kept-token").await.is_ok());
+    {
+        let mut unreachable = state.clone();
+        unreachable.workers = Arc::new(Factory(Arc::new(Unreachable)));
+        let unreachable = crate::directory_tests::units(&unreachable);
+        assert!(matches!(
+            unreachable
+                .set_receiver_worker_url(DEFAULT_DIRECTORY_ID, "https://w4.test", false)
+                .await,
+            Err(AppError::ServiceUnavailable(_))
+        ));
+        // The URL it already has needs no staging read.
+        unreachable
+            .set_receiver_worker_url(DEFAULT_DIRECTORY_ID, "https://w3.test", false)
+            .await
+            .unwrap();
+        let forced = unreachable
+            .set_receiver_worker_url(DEFAULT_DIRECTORY_ID, "https://w4.test", true)
+            .await
+            .unwrap();
+        assert_eq!(forced.worker_url.as_deref(), Some("https://w4.test"));
+    }
+
     // Delete is refused while mail is staged in the worker or pending here.
     // Mail another receiver's worker staged (a shared bucket) does not count.
     {

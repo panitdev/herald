@@ -158,6 +158,54 @@ async fn view(
 }
 
 impl Units {
+    /// Refuse while the receiver's current worker stages mail of its own:
+    /// Herald drains staging only through the worker URL it holds, so that
+    /// mail must be ingested before the receiver is deleted or repointed. An
+    /// unreadable staging also refuses, unless `allow_unreachable_worker`.
+    async fn require_nothing_staged(
+        &self,
+        conn: &mut AsyncPgConnection,
+        existing: &EmailReceiverRecord,
+        allow_unreachable_worker: bool,
+    ) -> Result<(), AppError> {
+        if let (Some(url), Some(token)) = (existing.worker_url(), existing.worker_token()) {
+            let worker = self.workers.client_for(&WorkerEndpoint {
+                url: url.to_owned(),
+                token: token.to_owned(),
+            });
+            // Mail another receiver's worker staged (in a shared bucket) is
+            // not this receiver's to wait for.
+            let foreign: Vec<String> = email_receivers::table
+                .filter(email_receivers::id.ne(existing.id))
+                .select(email_receivers::inbound_token_hash)
+                .load(conn)
+                .await?;
+            let foreign = foreign.iter().map(String::as_str).collect();
+            match worker
+                .list_unprocessed()
+                .await
+                .map(|items| retain_own(items, &foreign).0)
+            {
+                Ok(staged) if !staged.is_empty() => {
+                    return Err(AppError::BadRequest(format!(
+                        "the receiver's worker still stages {} message(s); let recovery ingest and deliver them first",
+                        staged.len()
+                    )))
+                }
+                Ok(_) => {}
+                Err(err) if allow_unreachable_worker => {
+                    tracing::warn!(error = %err, "worker staging unreadable; proceeding anyway as asked");
+                }
+                Err(err) => {
+                    return Err(AppError::ServiceUnavailable(format!(
+                        "cannot read the receiver's worker staging ({err}); retry, or allow an unreachable worker"
+                    )))
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Create the directory's receiver. Returns the token when it was
     /// generated, the only time it is ever shown; an existing token is not
     /// echoed back. Refused when the directory already has a receiver or
@@ -267,6 +315,41 @@ impl Units {
         view(&mut conn, &record).await
     }
 
+    /// Point the receiver at another worker; the token is kept, so the new
+    /// worker must hold it. Refused while the current worker stages mail of
+    /// this receiver, which Herald could no longer drain (unless
+    /// `allow_unreachable_worker` and that staging cannot be read).
+    pub async fn set_receiver_worker_url(
+        &self,
+        directory_id: Uuid,
+        worker_url: &str,
+        allow_unreachable_worker: bool,
+    ) -> Result<ReceiverView, AppError> {
+        let worker_url = normalize_worker_url(worker_url)?;
+        let mut conn = self.db.get().await?;
+        let existing = find(&mut conn, directory_id).await?;
+        if existing.worker_url() == Some(worker_url.as_str()) {
+            return view(&mut conn, &existing).await;
+        }
+        self.require_nothing_staged(&mut conn, &existing, allow_unreachable_worker)
+            .await?;
+        let mut config = existing.config.clone();
+        if !config.is_object() {
+            config = json!({});
+        }
+        config["worker_url"] = json!(worker_url);
+        let record = diesel::update(email_receivers::table.find(existing.id))
+            .set((
+                email_receivers::config.eq(config),
+                email_receivers::updated_at.eq(Utc::now()),
+            ))
+            .returning(EmailReceiverRecord::as_returning())
+            .get_result(&mut conn)
+            .await
+            .map_err(|err| AppError::db(err, "units.receivers.set_worker_url"))?;
+        view(&mut conn, &record).await
+    }
+
     /// Delete the directory's receiver, refusing while it holds mail.
     ///
     /// Mail is owned through its receiver: a raw row whose receiver is gone has
@@ -283,41 +366,8 @@ impl Units {
     ) -> Result<ReceiverView, AppError> {
         let mut conn = self.db.get().await?;
         let existing = find(&mut conn, directory_id).await?;
-        if let (Some(url), Some(token)) = (existing.worker_url(), existing.worker_token()) {
-            let worker = self.workers.client_for(&WorkerEndpoint {
-                url: url.to_owned(),
-                token: token.to_owned(),
-            });
-            // Mail another receiver's worker staged (in a shared bucket) is
-            // not this receiver's to wait for.
-            let foreign: Vec<String> = email_receivers::table
-                .filter(email_receivers::id.ne(existing.id))
-                .select(email_receivers::inbound_token_hash)
-                .load(&mut conn)
-                .await?;
-            let foreign = foreign.iter().map(String::as_str).collect();
-            match worker
-                .list_unprocessed()
-                .await
-                .map(|items| retain_own(items, &foreign).0)
-            {
-                Ok(staged) if !staged.is_empty() => {
-                    return Err(AppError::BadRequest(format!(
-                        "the receiver's worker still stages {} message(s); let recovery ingest and deliver them first",
-                        staged.len()
-                    )))
-                }
-                Ok(_) => {}
-                Err(err) if allow_unreachable_worker => {
-                    tracing::warn!(error = %err, "worker staging unreadable; deleting anyway as asked");
-                }
-                Err(err) => {
-                    return Err(AppError::ServiceUnavailable(format!(
-                        "cannot read the receiver's worker staging ({err}); retry, or allow an unreachable worker"
-                    )))
-                }
-            }
-        }
+        self.require_nothing_staged(&mut conn, &existing, allow_unreachable_worker)
+            .await?;
         let shown = view(&mut conn, &existing).await?;
         conn.transaction::<_, AppError, _>(|conn| {
             Box::pin(async move {
