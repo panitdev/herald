@@ -2,7 +2,6 @@ use clap::Parser;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer};
 
-mod addresses;
 mod auth;
 mod blob_store;
 mod cli;

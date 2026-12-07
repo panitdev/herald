@@ -39,7 +39,6 @@ diesel::table! {
         address     -> Varchar,
         surge_address_id -> Uuid,
         created_at  -> Timestamptz,
-        sender_id   -> Nullable<Int8>,
     }
 }
 
@@ -213,7 +212,6 @@ diesel::table! {
     }
 }
 
-diesel::joinable!(addresses -> email_senders (sender_id));
 diesel::joinable!(drops -> users (user_id));
 diesel::joinable!(raw_inbound_mails -> email_receivers (receiver_id));
 diesel::joinable!(mailboxes -> addresses (address_id));

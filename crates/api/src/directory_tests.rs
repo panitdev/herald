@@ -181,8 +181,7 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
             (2, 'two', '00000000-0000-0000-0000-000000000002', 'two');
             INSERT INTO email_senders (id, display_name, directory_id, provider, secret) VALUES
             (1, 'one', '00000000-0000-0000-0000-000000000001', 'resend', '{\"api_key\":\"one\"}'),
-            (2, 'two', '00000000-0000-0000-0000-000000000002', 'resend', '{\"api_key\":\"two\"}');
-            UPDATE addresses SET sender_id = 2 WHERE id = 1;",
+            (2, 'two', '00000000-0000-0000-0000-000000000002', 'resend', '{\"api_key\":\"two\"}');",
         )
         .await
         .unwrap();
@@ -193,28 +192,8 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
             assert_eq!(sender_rows.len(), 1);
             assert_eq!(receiver_rows[0].id, user_id);
             assert_eq!(sender_rows[0].id, user_id);
-            crate::directories::require_member(&mut conn, receiver_rows[0].directory_id, user_id)
-                .await
-                .unwrap();
-            registry::require_member(&mut conn, &sender_rows[0], user_id)
-                .await
-                .unwrap();
-            assert!(matches!(
-                crate::directories::require_member(
-                    &mut conn,
-                    receiver_rows[0].directory_id,
-                    3 - user_id
-                )
-                .await,
-                Err(AppError::Forbidden(_))
-            ));
-            assert!(matches!(
-                registry::require_member(&mut conn, &sender_rows[0], 3 - user_id).await,
-                Err(AppError::Forbidden(_))
-            ));
         }
-        // Sending uses only the directory's sender: a binding to another
-        // directory's sender is ignored rather than honored.
+        // Sending uses only the directory's own sender.
         crate::mail_domains::reconcile(&state, &TestDns(true))
             .await
             .unwrap();

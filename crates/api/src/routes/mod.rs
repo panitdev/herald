@@ -14,9 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    addresses::user_has_address,
     auth::{extract_token, AuthUser},
-    email::registry,
     error::{ApiResult, AppError},
     models::{
         address::Address,
@@ -35,16 +33,11 @@ pub mod internal;
 pub mod mail;
 pub mod objects;
 pub mod sync;
-pub mod units;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/health", get(|| async { Json(json!({ "ok": true })) }))
         .route("/api/me", get(me).patch(update_me))
         .route("/api/logout", post(logout))
-        .route(
-            "/api/me/addresses/{id}/units",
-            axum::routing::patch(bind_address_units),
-        )
         .route("/api/me/avatar", get(me_avatar))
         .route(
             "/api/me/email-senders",
@@ -131,36 +124,12 @@ struct AddressResponse {
     id: String,
     address: String,
     created_at: String,
-    /// Sender unit bound to this address. Sending ignores it and always uses
-    /// the directory's sender.
-    sender_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct UpdateMeRequest {
     display_name: Option<String>,
     avatar_url: Option<Option<String>>,
-}
-
-/// Distinguishing "bind to nothing" (`null`) from "leave alone" (absent) needs
-/// key presence, which `Option<Option<T>>` cannot express through serde — so
-/// the body is read as raw JSON and the two fields are pulled out by hand.
-fn unit_field(body: &serde_json::Value, key: &str) -> Result<Option<Option<i64>>, AppError> {
-    let object = body
-        .as_object()
-        .ok_or_else(|| AppError::BadRequest("body must be a JSON object".into()))?;
-
-    let Some(value) = object.get(key) else {
-        return Ok(None);
-    };
-
-    match value {
-        serde_json::Value::Null => Ok(Some(None)),
-        serde_json::Value::String(raw) => Ok(Some(Some(units::parse_id(raw)?))),
-        _ => Err(AppError::BadRequest(format!(
-            "{key} must be an id string or null"
-        ))),
-    }
 }
 
 async fn me(
@@ -251,41 +220,6 @@ async fn update_me(
     Ok(Json(me_response(&updated, addresses)))
 }
 
-/// Bind (or unbind) the sender unit of one of the caller's addresses; passing
-/// `null` clears the binding. Inbound mail follows the receiver's directory,
-/// so addresses have no receiver binding.
-async fn bind_address_units(
-    State(state): State<AppState>,
-    AuthUser(user): AuthUser,
-    axum::extract::Path(address_id): axum::extract::Path<i64>,
-    Json(input): Json<serde_json::Value>,
-) -> ApiResult<Json<AddressResponse>> {
-    let mut conn = state.db.get().await?;
-
-    if !user_has_address(&mut conn, user.id, address_id).await? {
-        return Err(AppError::NotFound);
-    }
-
-    let mut sender_id = unit_field(&input, "senderId")?;
-    if let Some(Some(id)) = sender_id {
-        let sender = registry::load_with_conn(&mut conn, id).await?;
-        registry::require_member(&mut conn, &sender, user.id).await?;
-        sender_id = Some(Some(sender.id));
-    }
-    let Some(sender_id) = sender_id else {
-        return Err(AppError::BadRequest("provide senderId".into()));
-    };
-
-    let updated: Address = diesel::update(addresses::table.find(address_id))
-        .set(addresses::sender_id.eq(sender_id))
-        .returning(Address::as_returning())
-        .get_result(&mut conn)
-        .await
-        .map_err(|err| AppError::db(err, "routes.bind_address_units.update"))?;
-
-    Ok(Json(address_response(&updated)))
-}
-
 fn me_response(user: &User, addresses: Vec<Address>) -> MeResponse {
     MeResponse {
         id: user.id.to_string(),
@@ -332,7 +266,6 @@ fn address_response(address: &Address) -> AddressResponse {
         id: address.id.to_string(),
         address: address.address.clone(),
         created_at: address.created_at.to_rfc3339(),
-        sender_id: address.sender_id.map(|id| id.to_string()),
     }
 }
 

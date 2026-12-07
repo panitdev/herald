@@ -16,17 +16,3 @@ pub async fn for_user(conn: &mut AsyncPgConnection, user_id: i64) -> Result<Uuid
         .await
         .map_err(|err| AppError::db(err, "directories.for_user"))
 }
-
-pub async fn require_member(
-    conn: &mut AsyncPgConnection,
-    directory_id: Uuid,
-    user_id: i64,
-) -> Result<(), AppError> {
-    if for_user(conn, user_id).await? == directory_id {
-        Ok(())
-    } else {
-        Err(AppError::Forbidden(
-            "unit belongs to another directory".into(),
-        ))
-    }
-}

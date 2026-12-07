@@ -11,8 +11,6 @@ pub struct Address {
     pub id: i64,
     pub address: String,
     pub created_at: DateTime<Utc>,
-    /// Sender unit used when sending from this address.
-    pub sender_id: Option<i64>,
 }
 
 #[derive(Insertable)]
@@ -20,5 +18,4 @@ pub struct Address {
 pub struct NewAddress<'a> {
     pub id: i64,
     pub address: &'a str,
-    pub sender_id: Option<i64>,
 }

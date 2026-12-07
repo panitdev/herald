@@ -1,6 +1,6 @@
 //! Sender resolution within the caller's Surge directory.
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper};
-use diesel_async::{AsyncPgConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 
 use super::{build_sender, DynEmailSender, EmailProvider};
 use crate::{
@@ -82,28 +82,6 @@ pub async fn resolve_sender(
         )));
     }
     build_from_record(state.http.clone(), &record)
-}
-
-pub async fn load_with_conn(
-    conn: &mut AsyncPgConnection,
-    sender_id: i64,
-) -> Result<EmailSenderRecord, AppError> {
-    email_senders::table
-        .find(sender_id)
-        .select(EmailSenderRecord::as_select())
-        .first(conn)
-        .await
-        .optional()
-        .map_err(|err| AppError::db(err, "email.registry.load.lookup"))?
-        .ok_or(AppError::NotFound)
-}
-
-pub async fn require_member(
-    conn: &mut AsyncPgConnection,
-    sender: &EmailSenderRecord,
-    user_id: i64,
-) -> Result<(), AppError> {
-    directories::require_member(conn, sender.directory_id, user_id).await
 }
 
 /// Resolve the sender for a specific `From` address: the directory's sender,
