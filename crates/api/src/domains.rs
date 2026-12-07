@@ -137,10 +137,10 @@ pub async fn directory_mail_domain(
                 }
             }
         }
-        // The test provider's fixed session directory owns its fixed domain.
+        // The test provider's session directory owns its fixed domain.
         #[cfg(feature = "test-provider")]
         SurgeMode::Test => {
-            let fixture = surge::TestConfig::default();
+            let fixture = crate::config::surge_test_config();
             if directory_id == fixture.directory_id {
                 vec![DirectoryDomain {
                     name: fixture.primary_domain,
@@ -178,6 +178,36 @@ mod tests {
                 directory_id,
                 vec![domain("a.test", true), domain("b.test", true)]
             ),
+            None
+        );
+    }
+
+    #[cfg(feature = "test-provider")]
+    #[tokio::test]
+    async fn the_test_provider_verifies_its_domain_for_the_default_directory() {
+        use crate::directories::DEFAULT_DIRECTORY_ID;
+        let surge = SurgeAccess::connect(
+            &SurgeMode::Test,
+            "",
+            std::time::Duration::from_secs(60),
+            reqwest::Client::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            crate::config::surge_test_config().directory_id,
+            DEFAULT_DIRECTORY_ID
+        );
+        assert_eq!(
+            directory_mail_domain(&surge, DEFAULT_DIRECTORY_ID)
+                .await
+                .unwrap(),
+            Some("example.test".into())
+        );
+        assert_eq!(
+            directory_mail_domain(&surge, Uuid::from_u128(2))
+                .await
+                .unwrap(),
             None
         );
     }

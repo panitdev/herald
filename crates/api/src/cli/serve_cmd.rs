@@ -127,7 +127,7 @@ async fn build_auth(
     match &config.surge_mode {
         #[cfg(feature = "test-provider")]
         config::SurgeMode::Test => {
-            let provider = surge::test(surge::TestConfig::default())
+            let provider = surge::test(config::surge_test_config())
                 .expect("failed to build test auth provider");
             let surge_router =
                 Arc::clone(&provider).browser_router(browser_config(config, session_ttl));

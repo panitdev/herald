@@ -58,6 +58,17 @@ impl SurgeMode {
     }
 }
 
+/// The test provider's fixture: its session directory, which also owns its
+/// fixed domain, is Herald's default directory, so the migrated deployment
+/// units serve test sessions. Auth and domain reads share this one fixture.
+#[cfg(feature = "test-provider")]
+pub fn surge_test_config() -> surge::TestConfig {
+    surge::TestConfig {
+        directory_id: crate::directories::DEFAULT_DIRECTORY_ID,
+        ..surge::TestConfig::default()
+    }
+}
+
 /// Session lifetime in hours: `SURGE_SESSION_TTL_HOURS`, default 30 days.
 pub fn surge_session_ttl_hours() -> u64 {
     env::var("SURGE_SESSION_TTL_HOURS")
