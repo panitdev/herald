@@ -20,8 +20,5 @@
   ],
   "overrides": {
     "@radix-ui/react-dismissable-layer": "1.1.15"
-  },
-  "patchedDependencies": {
-    "@jsr/panit__surge-auth-react@0.2.0": "patches/@jsr%2Fpanit__surge-auth-react@0.2.0.patch"
   }
 }

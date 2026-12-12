@@ -19,9 +19,9 @@ import {
 import { LocalOverridesProvider } from "@/lib/local-overrides-store"
 import {
   AuthGate,
-  SurgeAuthProvider,
-} from "@/components/ui/surge-auth"
-import { getSurgeClient } from "@/lib/surge"
+  PyratiteAuthProvider,
+} from "@/components/ui/pyratite-auth"
+import { getPyratiteClient } from "@/lib/pyratite"
 import { AmbientBackground } from "@charlotte-ui/labs/ambient-background"
 import { HeraldLogo } from "@/components/ui/logos"
 import { Toaster } from "@/components/ui/sonner"
@@ -269,8 +269,8 @@ function RootComponent() {
     <RootDocument>
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={queryClient}>
-          <SurgeAuthProvider
-            client={getSurgeClient()}
+          <PyratiteAuthProvider
+            client={getPyratiteClient()}
             mode={AUTH_MODE}
             mark={<HeraldLogo size={28} />}
           >
@@ -287,7 +287,7 @@ function RootComponent() {
                 </LocalOverridesProvider>
               </SettingsProvider>
             </AuthProvider>
-          </SurgeAuthProvider>
+          </PyratiteAuthProvider>
         </QueryClientProvider>
       </I18nextProvider>
     </RootDocument>
@@ -308,7 +308,7 @@ function LanguageSyncer() {
   return null
 }
 
-/** Herald's profile hydration layered onto the Surge session gate. */
+/** Herald's profile hydration layered onto the Pyratite session gate. */
 function HeraldAuthGate({ children }: { children: ReactNode }) {
   const { restoringCachedMail } = useAuth()
   const { t } = useTranslation()

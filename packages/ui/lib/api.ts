@@ -1155,7 +1155,7 @@ function parseRealtimeEvent(value: unknown): { type: string } | null {
 }
 
 // ============================================
-// Directory-owned email units. Operators administer these until Surge
+// Directory-owned email units. Operators administer these until Pyratite
 // directory roles are available. See internal-docs/email-units.md.
 // ============================================
 
@@ -1172,9 +1172,9 @@ export interface EmailReceiver {
   access: UnitAccess
   /** The operator's switch. */
   enabled: boolean
-  /** Live: enabled and Surge (as last checked) verifies the directory's domain. */
+  /** Live: enabled and Pyratite (as last checked) verifies the directory's domain. */
   isActive: boolean
-  /** The directory's mail domain as last checked with Surge. */
+  /** The directory's mail domain as last checked with Pyratite. */
   mailDomain: string | null
   /** Whether the domain's MX record passes. Reported only; never gates inbound. */
   mxPassing: boolean
@@ -1195,7 +1195,7 @@ export interface EmailSender {
   enabled: boolean
   /** Live: enabled, the domain is verified, and SPF, DKIM and DMARC pass. */
   isActive: boolean
-  /** The directory's mail domain as last checked with Surge. */
+  /** The directory's mail domain as last checked with Pyratite. */
   mailDomain: string | null
   createdAt: string
 }

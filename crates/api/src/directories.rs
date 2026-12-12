@@ -1,12 +1,12 @@
-//! Unit access follows the user's persisted Surge directory, with no local roles.
+//! Unit access follows the user's persisted Pyratite directory, with no local roles.
 use crate::{error::AppError, schema::users};
 use diesel::QueryDsl;
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use uuid::Uuid;
 
-/// Surge's default directory, which every pre-Surge row migrated into. The
-/// tests seed it, and the test provider puts its session there.
-#[cfg(any(test, feature = "test-provider"))]
+/// Pyratite's default directory, which every pre-directory row migrated into. Bare
+/// identifiers resolve in it, the tests seed it, and the test provider puts its
+/// session there.
 pub const DEFAULT_DIRECTORY_ID: Uuid = Uuid::from_u128(1);
 
 pub async fn for_user(conn: &mut AsyncPgConnection, user_id: i64) -> Result<Uuid, AppError> {

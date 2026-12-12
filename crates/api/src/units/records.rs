@@ -78,7 +78,7 @@ pub struct MailStatus {
     pub checked_at: Option<DateTime<Utc>>,
     /// The last DNS or configuration error.
     pub error: Option<String>,
-    /// When Surge last confirmed the domain for the directory.
+    /// When Pyratite last confirmed the domain for the directory.
     pub surge_checked_at: Option<DateTime<Utc>>,
 }
 
@@ -95,8 +95,8 @@ pub struct UnitStatus {
 #[serde(rename_all = "camelCase")]
 pub struct MailCheck {
     pub directory_id: Uuid,
-    /// The one domain Surge reports verified for the directory, read live.
-    pub surge_domain: Option<String>,
+    /// The one domain Pyratite reports verified for the directory, read live.
+    pub pyratite_domain: Option<String>,
     /// The records and their fresh check; absent without a verified domain.
     pub mail: Option<MailStatus>,
     /// Whether MX passes. Reported only: it never gates inbound.
@@ -188,7 +188,7 @@ impl Units {
         status(self, &domain).await
     }
 
-    /// Read the directory's domain from Surge, check its mail DNS now, and
+    /// Read the directory's domain from Pyratite, check its mail DNS now, and
     /// report what decides the directory's units' liveness. Both results are
     /// cached, as the reconcile job would.
     pub async fn check_mail(
@@ -196,9 +196,10 @@ impl Units {
         directory_id: Uuid,
         dns: &dyn Dns,
     ) -> Result<MailCheck, AppError> {
-        let surge_domain = domains::directory_mail_domain(&self.surge, directory_id).await?;
-        mail_domains::record_surge_status(&self.db, directory_id, surge_domain.as_deref()).await?;
-        let mail = match &surge_domain {
+        let pyratite_domain = domains::directory_mail_domain(&self.pyratite, directory_id).await?;
+        mail_domains::record_pyratite_status(&self.db, directory_id, pyratite_domain.as_deref())
+            .await?;
+        let mail = match &pyratite_domain {
             Some(domain) => {
                 mail_domains::refresh(&self.db, domain, dns).await?;
                 Some(status(self, domain).await?)
@@ -231,7 +232,7 @@ impl Units {
             });
         Ok(MailCheck {
             directory_id,
-            surge_domain,
+            pyratite_domain,
             mx_passing: mail.as_ref().is_some_and(|m| m.checks.mx),
             outbound_passing: mail.as_ref().is_some_and(|m| m.outbound),
             mail,

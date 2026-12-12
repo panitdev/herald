@@ -23,8 +23,8 @@ pub fn hash_token(token: &str) -> String {
 ///
 /// This is the whole of inbound routing: token -> receiver -> the receiver's
 /// directory, whose addresses are the only delivery targets. It reads only
-/// Herald's database (liveness uses the cached Surge status); no domain lookup
-/// and no Surge call.
+/// Herald's database (liveness uses the cached Pyratite status); no domain lookup
+/// and no Pyratite call.
 pub async fn authenticate(state: &AppState, token: &str) -> Result<EmailReceiverRecord, AppError> {
     let mut conn = state.db.get().await?;
     let receiver = email_receivers::table

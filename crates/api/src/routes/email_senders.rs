@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 pub struct EmailSenderResponse {
     id: String,
     provider: String,
-    /// The Surge directory that owns this sender.
+    /// The Pyratite directory that owns this sender.
     directory_id: String,
     display_name: String,
     from_address: Option<String>,
@@ -25,10 +25,10 @@ pub struct EmailSenderResponse {
     has_secret: bool,
     /// The operator's switch.
     enabled: bool,
-    /// Live: enabled, Surge (as last checked) verifies the directory's domain,
+    /// Live: enabled, Pyratite (as last checked) verifies the directory's domain,
     /// and its SPF, DKIM and DMARC records pass.
     is_active: bool,
-    /// The directory's mail domain as last checked with Surge.
+    /// The directory's mail domain as last checked with Pyratite.
     mail_domain: Option<String>,
     created_at: String,
 }

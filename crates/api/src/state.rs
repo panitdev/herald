@@ -2,7 +2,7 @@ use axum::extract::FromRef;
 use std::sync::Arc;
 
 use crate::{
-    blob_store::BlobStore, config::Config, db::DbPool, domains::SurgeAccess, ids::IdGen,
+    blob_store::BlobStore, config::Config, db::DbPool, domains::PyratiteAccess, ids::IdGen,
     realtime::RealtimeHub, worker_client::InboundWorkerFactory,
 };
 
@@ -17,10 +17,10 @@ pub struct AppState {
     /// own endpoint and credential.
     pub workers: Arc<dyn InboundWorkerFactory>,
     pub realtime: RealtimeHub,
-    /// Surge session/identity provider (remote — talks to `surge-server` over HTTP).
-    pub auth: Arc<dyn surge::AuthProvider>,
-    /// Surge directory and domain reads, in whichever mode Surge runs.
-    pub surge: SurgeAccess,
+    /// Pyratite session/identity provider (remote — talks to `pyratite-server` over HTTP).
+    pub auth: Arc<dyn pyratite::AuthProvider>,
+    /// Pyratite directory and domain reads, in whichever mode Pyratite runs.
+    pub pyratite: PyratiteAccess,
 }
 
 impl AppState {
@@ -29,8 +29,8 @@ impl AppState {
     }
 }
 
-impl AsRef<Arc<dyn surge::AuthProvider>> for AppState {
-    fn as_ref(&self) -> &Arc<dyn surge::AuthProvider> {
+impl AsRef<Arc<dyn pyratite::AuthProvider>> for AppState {
+    fn as_ref(&self) -> &Arc<dyn pyratite::AuthProvider> {
         &self.auth
     }
 }

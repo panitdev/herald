@@ -1,4 +1,4 @@
-import type { Session } from "@panit/surge-client"
+import type { Session } from "@pyratite/client"
 import type { MeResponse } from "@/lib/api"
 
 export type AuthUser = {

@@ -23,7 +23,7 @@ pub enum SenderCommand {
 
 #[derive(Debug, Args)]
 pub struct DirectoryArg {
-    /// The Surge directory that owns the sender.
+    /// The Pyratite directory that owns the sender.
     pub directory_id: Uuid,
 }
 
@@ -36,7 +36,7 @@ pub struct ListArgs {
 
 #[derive(Debug, Args)]
 pub struct SetArgs {
-    /// The Surge directory; its verified domain is read from Surge.
+    /// The Pyratite directory; its verified domain is read from Pyratite.
     pub directory_id: Uuid,
     /// Display name. Kept on replace when omitted.
     #[arg(long)]

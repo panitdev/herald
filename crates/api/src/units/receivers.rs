@@ -41,9 +41,9 @@ pub struct ReceiverView {
     pub token_hint: String,
     /// The operator's switch.
     pub enabled: bool,
-    /// Enabled and Surge (as last cached) verifies the directory's domain.
+    /// Enabled and Pyratite (as last cached) verifies the directory's domain.
     pub live: bool,
-    /// The directory's mail domain as last cached from Surge.
+    /// The directory's mail domain as last cached from Pyratite.
     pub mail_domain: Option<String>,
     /// Diagnostic only; never gates inbound.
     pub mx_passing: bool,
@@ -209,7 +209,7 @@ impl Units {
     /// Create the directory's receiver. Returns the token when it was
     /// generated, the only time it is ever shown; an existing token is not
     /// echoed back. Refused when the directory already has a receiver or
-    /// Surge reports no verified domain for it.
+    /// Pyratite reports no verified domain for it.
     pub async fn create_receiver(
         &self,
         directory_id: Uuid,

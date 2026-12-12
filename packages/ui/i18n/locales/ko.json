@@ -273,7 +273,7 @@
   },
   "auth": {
     "signIn": "로그인",
-    "description": "Surge 계정으로 Herald를 여세요.",
+    "description": "Pyratite 계정으로 Herald를 여세요.",
     "identifier": "사용자 이름 또는 이메일",
     "password": "비밀번호",
     "newPassword": "새 비밀번호",

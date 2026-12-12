@@ -8,9 +8,9 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import { SurgeClient, type FlowResult, type Session } from "@panit/surge-client"
+import { PyratiteClient, type FlowResult, type Session } from "@pyratite/client"
 
-import { AuthController } from "@panit/surge-auth-react"
+import { AuthController } from "@pyratite/auth-react"
 import { SignIn } from "@/components/ui/sign-in"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -24,32 +24,32 @@ import { SignIn } from "@/components/ui/sign-in"
  * - `redirect`: the browser navigates to `GET /v1/login`, which hands off to
  *   the deployment's hosted auth UI and comes back to `return_to`.
  */
-export type SurgeAuthMode = "inline" | "redirect"
+export type PyratiteAuthMode = "inline" | "redirect"
 
 /**
  * `offline` is deliberately distinct from `unauthed`: only a 401 proves the
  * session is gone. A transport failure, a 5xx from the perimeter, or an
- * upstream Surge outage behind a proxying deployment are all "we don't know",
+ * upstream Pyratite outage behind a proxying deployment are all "we don't know",
  * and tearing the session down over one signs users out over a blip.
  */
-export type SurgeAuthStatus = "loading" | "authed" | "unauthed" | "offline"
+export type PyratiteAuthStatus = "loading" | "authed" | "unauthed" | "offline"
 
 /** What `AuthGate` renders, independent of where that answer came from. */
 export type AuthGateStatus = "loading" | "authed" | "unauthed"
 
-type SurgeAuthState = {
-  status: SurgeAuthStatus
+type PyratiteAuthState = {
+  status: PyratiteAuthStatus
   /** Last known session. Survives an `offline` refresh, cleared on `unauthed`. */
   session: Session | null
 }
 
-type SurgeAuthContextValue = SurgeAuthState & {
-  client: SurgeClient
-  mode: SurgeAuthMode
+type PyratiteAuthContextValue = PyratiteAuthState & {
+  client: PyratiteClient
+  mode: PyratiteAuthMode
   /** Brand mark rendered above auth headings. */
   mark?: ReactNode
   /** Re-reads `GET /v1/whoami` and updates `status`/`session`. */
-  refresh: () => Promise<SurgeAuthStatus>
+  refresh: () => Promise<PyratiteAuthStatus>
   /**
    * Starts a sign-in. In `redirect` mode this navigates away and never
    * returns; in `inline` mode it is a no-op — render `Reauth` or `AuthGate`
@@ -62,18 +62,18 @@ type SurgeAuthContextValue = SurgeAuthState & {
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-const SurgeAuthContext = createContext<SurgeAuthContextValue | null>(null)
+const PyratiteAuthContext = createContext<PyratiteAuthContextValue | null>(null)
 
-export type SurgeAuthProviderProps = {
+export type PyratiteAuthProviderProps = {
   children: ReactNode
   /**
    * A pre-built client. Mutually exclusive with `baseUrl` — pass this when the
    * app already owns a client (e.g. a singleton shared with non-React code).
    */
-  client?: SurgeClient
-  /** Origin serving the Surge `/v1` perimeter. Ignored when `client` is given. */
+  client?: PyratiteClient
+  /** Origin serving the Pyratite `/v1` perimeter. Ignored when `client` is given. */
   baseUrl?: string
-  mode?: SurgeAuthMode
+  mode?: PyratiteAuthMode
   mark?: ReactNode
   /**
    * Check the session on mount (default `true`). Turn it off when an outer
@@ -86,12 +86,12 @@ export type SurgeAuthProviderProps = {
 }
 
 /**
- * Session state for a Surge `/v1` perimeter, shared by every auth surface in
+ * Session state for a Pyratite `/v1` perimeter, shared by every auth surface in
  * the app. Knows nothing about the host application: the only contract is the
  * perimeter itself, so the same provider works against a standalone
- * surge-server or an API that mounts `browser_router()` on its own origin.
+ * pyratite-server or an API that mounts `browser_router()` on its own origin.
  */
-export function SurgeAuthProvider({
+export function PyratiteAuthProvider({
   children,
   client: providedClient,
   baseUrl,
@@ -99,16 +99,16 @@ export function SurgeAuthProvider({
   mark,
   autoRefresh = true,
   initialSession = null,
-}: SurgeAuthProviderProps) {
+}: PyratiteAuthProviderProps) {
   const client = useMemo(() => {
     if (providedClient) return providedClient
     if (!baseUrl) {
-      throw new Error("SurgeAuthProvider needs either `client` or `baseUrl`")
+      throw new Error("PyratiteAuthProvider needs either `client` or `baseUrl`")
     }
-    return new SurgeClient({ baseUrl })
+    return new PyratiteClient({ baseUrl })
   }, [providedClient, baseUrl])
 
-  const [state, setState] = useState<SurgeAuthState>({
+  const [state, setState] = useState<PyratiteAuthState>({
     status: autoRefresh ? "loading" : initialSession ? "authed" : "unauthed",
     session: initialSession,
   })
@@ -121,8 +121,8 @@ export function SurgeAuthProvider({
     }
   }, [])
 
-  const refresh = useCallback(async (): Promise<SurgeAuthStatus> => {
-    let next: SurgeAuthState
+  const refresh = useCallback(async (): Promise<PyratiteAuthStatus> => {
+    let next: PyratiteAuthState
     try {
       const session = await client.whoami()
       next = session
@@ -171,26 +171,26 @@ export function SurgeAuthProvider({
     setState({ status: "unauthed", session: null })
   }, [client])
 
-  const value = useMemo<SurgeAuthContextValue>(
+  const value = useMemo<PyratiteAuthContextValue>(
     () => ({ ...state, client, mode, mark, refresh, login, logout }),
     [state, client, mode, mark, refresh, login, logout],
   )
 
   return (
-    <SurgeAuthContext.Provider value={value}>
+    <PyratiteAuthContext.Provider value={value}>
       {children}
-    </SurgeAuthContext.Provider>
+    </PyratiteAuthContext.Provider>
   )
 }
 
-export function useSurgeAuth(): SurgeAuthContextValue {
-  const ctx = useContext(SurgeAuthContext)
-  if (!ctx) throw new Error("useSurgeAuth must be used within SurgeAuthProvider")
+export function usePyratiteAuth(): PyratiteAuthContextValue {
+  const ctx = useContext(PyratiteAuthContext)
+  if (!ctx) throw new Error("usePyratiteAuth must be used within PyratiteAuthProvider")
   return ctx
 }
 
-export function useOptionalSurgeAuth(): SurgeAuthContextValue | null {
-  return useContext(SurgeAuthContext)
+export function useOptionalPyratiteAuth(): PyratiteAuthContextValue | null {
+  return useContext(PyratiteAuthContext)
 }
 
 // ─── Session watch ───────────────────────────────────────────────────────────
@@ -213,7 +213,7 @@ export function useOptionalSurgeAuth(): SurgeAuthContextValue | null {
  *   session just called whoami, and repeating it doubles every page load.
  */
 export function useSessionWatch(enabled: boolean) {
-  const { client } = useSurgeAuth()
+  const { client } = usePyratiteAuth()
   const [expired, setExpired] = useState(false)
 
   const markResolved = useCallback(() => setExpired(false), [])
@@ -259,9 +259,9 @@ export type ReauthProps = {
   open: boolean
   /** Fired after a successful sign-in, once auth state has been refreshed. */
   onAuthenticated?: (result: FlowResult) => void
-  /** Overrides for the values `SurgeAuthProvider` supplies. */
-  client?: SurgeClient
-  mode?: SurgeAuthMode
+  /** Overrides for the values `PyratiteAuthProvider` supplies. */
+  client?: PyratiteClient
+  mode?: PyratiteAuthMode
   mark?: ReactNode
   /** Allow dismissing without authenticating (default: false). */
   dismissible?: boolean
@@ -277,7 +277,7 @@ export type ReauthProps = {
  * only plays if the element survives long enough to run it. Unmounting on
  * success makes it vanish on the frame the flow completes.
  *
- * In redirect mode it renders nothing and sends the browser to Surge instead.
+ * In redirect mode it renders nothing and sends the browser to Pyratite instead.
  */
 export function Reauth({
   open,
@@ -293,7 +293,7 @@ export function Reauth({
     mark: contextMark,
     login,
     refresh,
-  } = useSurgeAuth()
+  } = usePyratiteAuth()
 
   const resolvedClient = client ?? contextClient
   const resolvedMode = mode ?? contextMode
@@ -327,8 +327,8 @@ export function Reauth({
 export type AuthGateProps = {
   children: ReactNode
   /**
-   * Overrides the status derived from `SurgeAuthProvider`. Pass this when the
-   * app has a richer notion of "signed in" than the Surge session alone —
+   * Overrides the status derived from `PyratiteAuthProvider`. Pass this when the
+   * app has a richer notion of "signed in" than the Pyratite session alone —
    * e.g. a profile store that must finish hydrating before the app mounts.
    */
   status?: AuthGateStatus
@@ -336,9 +336,9 @@ export type AuthGateProps = {
   fallback?: ReactNode
   /** Fired after a successful sign-in through the gate's dialog. */
   onAuthenticated?: (result: FlowResult) => void
-  /** Overrides for the values `SurgeAuthProvider` supplies. */
-  client?: SurgeClient
-  mode?: SurgeAuthMode
+  /** Overrides for the values `PyratiteAuthProvider` supplies. */
+  client?: PyratiteClient
+  mode?: PyratiteAuthMode
   mark?: ReactNode
 }
 
@@ -364,7 +364,7 @@ export function AuthGate({
   mode,
   mark,
 }: AuthGateProps) {
-  const auth = useSurgeAuth()
+  const auth = usePyratiteAuth()
   const resolved = status ?? deriveGateStatus(auth.status, auth.session !== null)
   const { expired, markResolved } = useSessionWatch(resolved === "authed")
 
@@ -398,7 +398,7 @@ export function AuthGate({
  * never ends — the flow's own error then tells the user what broke.
  */
 function deriveGateStatus(
-  status: SurgeAuthStatus,
+  status: PyratiteAuthStatus,
   hasSession: boolean,
 ): AuthGateStatus {
   if (status === "authed") return "authed"

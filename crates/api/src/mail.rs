@@ -467,7 +467,7 @@ async fn try_process(state: &AppState, mail_id: i64) -> Result<(), AppError> {
     }
 
     // Recovery still persists mail for a receiver that is not live (disabled,
-    // or its domain not verified as last cached from Surge). Leave it pending
+    // or its domain not verified as last cached from Pyratite). Leave it pending
     // and keep the R2 copy until the unit is eligible to deliver again.
     let live = {
         let mut conn = state.db.get().await?;

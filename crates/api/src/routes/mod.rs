@@ -79,21 +79,21 @@ pub fn router() -> Router<AppState> {
         .route("/objects/messages/{id}/body", get(objects::message_body))
 }
 
-/// Revokes the caller's Surge session (best-effort) and clears the `surge_session` cookie
+/// Revokes the caller's Pyratite session (best-effort) and clears the `pyratite_session` cookie
 /// for the configured cookie domain. Unauthenticated calls are a no-op success — logout
 /// should never itself require being logged in.
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     if let Some(raw_token) = extract_token(&headers) {
-        if let Some(token) = surge::SessionToken::from_raw(&raw_token) {
+        if let Some(token) = pyratite::SessionToken::from_raw(&raw_token) {
             if let Err(error) = state.auth.revoke_session(&token).await {
-                tracing::warn!(error = %error, "failed to revoke surge session during logout");
+                tracing::warn!(error = %error, "failed to revoke pyratite session during logout");
             }
         }
     }
 
     let clear_cookie = format!(
-        "surge_session=; Domain={}; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
-        state.config.surge_cookie_domain
+        "pyratite_session=; Domain={}; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+        state.config.pyratite_cookie_domain
     );
 
     (StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear_cookie)])

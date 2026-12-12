@@ -20,8 +20,8 @@
         "@charlotte-ui/textarea": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/textarea@18cbdcf",
         "@charlotte-ui/theme": "https://pkg.pr.new/panitdev/charlotte/@charlotte-ui/theme@18cbdcf",
         "@hookform/resolvers": "^3.9.1",
-        "@panit/surge-auth-react": "npm:@jsr/panit__surge-auth-react@^0.2.0",
-        "@panit/surge-client": "npm:@jsr/panit__surge-client@^0.3.1",
+        "@pyratite/auth-react": "^0.3.0",
+        "@pyratite/client": "^0.4.1",
         "@radix-ui/react-accordion": "1.2.12",
         "@radix-ui/react-alert-dialog": "1.1.15",
         "@radix-ui/react-aspect-ratio": "1.1.8",
@@ -95,9 +95,6 @@
         "vite": "^8.0.0",
       },
     },
-  },
-  "patchedDependencies": {
-    "@jsr/panit__surge-auth-react@0.2.0": "patches/@jsr%2Fpanit__surge-auth-react@0.2.0.patch",
   },
   "overrides": {
     "@radix-ui/react-dismissable-layer": "1.1.15",
@@ -253,8 +250,6 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@jsr/panit__surge-client": ["@jsr/panit__surge-client@0.3.1", "https://npm.jsr.io/~/11/@jsr/panit__surge-client/0.3.1.tgz", {}, "sha512-gHEPxzXjerGweywhH7zs41GMdwq9WnDyUL7WwECw34MFBqf3BGzD50dnA5h2e5YhKFXekqionCdJgrZbBD5hVw=="],
-
     "@mdx-js/react": ["@mdx-js/react@3.1.1", "", { "dependencies": { "@types/mdx": "^2.0.0" }, "peerDependencies": { "@types/react": ">=16", "react": ">=16" } }, "sha512-f++rKLQgUVYDAtECQ6fn/is15GkEH9+nZPM3MS0RcxVqoTfawHvDlSCH7JbMhAM6uJ32v3eXLvLmLvjGu7PTQw=="],
 
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.1.4", "", { "dependencies": { "@tybys/wasm-util": "^0.10.1" }, "peerDependencies": { "@emnapi/core": "^1.7.1", "@emnapi/runtime": "^1.7.1" } }, "sha512-3NQNNgA1YSlJb/kMH1ildASP9HW7/7kYnRI2szWJaofaS1hWmbGI4H+d3+22aGzXXN9IJ+n+GiFVcGipJP18ow=="],
@@ -347,9 +342,9 @@
 
     "@oxc-resolver/binding-win32-x64-msvc": ["@oxc-resolver/binding-win32-x64-msvc@11.20.0", "", { "os": "win32", "cpu": "x64" }, "sha512-Wb14jWEW8huH6It9F6sXd9vrYmIS7pMrgkU6sxpLxkP+9z+wRgs71hUEhRpcn8FOXAFa27FVWfY2tRpbfTzfLw=="],
 
-    "@panit/surge-auth-react": ["@jsr/panit__surge-auth-react@0.2.0", "https://npm.jsr.io/~/11/@jsr/panit__surge-auth-react/0.2.0.tgz", { "dependencies": { "@jsr/panit__surge-client": "^0.3.1", "@types/react": "^19", "react": "^19.0.0" } }, "sha512-faer6qJStM5FTTAkvyGk1sswDYGq96TV5Uc+AlFAuoz77mrSeernEnhtViCoZCO8/s87EDVnsQmfUBGhip/PiQ=="],
+    "@pyratite/auth-react": ["@pyratite/auth-react@0.3.0", "", { "dependencies": { "@pyratite/client": "^0.4.0" }, "peerDependencies": { "react": "^18.3.0 || ^19.0.0" } }, "sha512-KRBXJfxAEwYSV0Q9jv2LZYXj76Mla+X6H6ixnDJi42HxD2iEOYdfRumI/pUnF0BqYHHdG8z00GY/O6sQx3Tjew=="],
 
-    "@panit/surge-client": ["@jsr/panit__surge-client@0.3.1", "https://npm.jsr.io/~/11/@jsr/panit__surge-client/0.3.1.tgz", {}, "sha512-gHEPxzXjerGweywhH7zs41GMdwq9WnDyUL7WwECw34MFBqf3BGzD50dnA5h2e5YhKFXekqionCdJgrZbBD5hVw=="],
+    "@pyratite/client": ["@pyratite/client@0.4.1", "", {}, "sha512-o6VhlqcIikVxoATQQY81cio1gPbHxbADDlLGx08jkOMmM754U4gNxvCkxrRqF31Q/QbMz9fE0IJdVMcqkb3Tgg=="],
 
     "@radix-ui/number": ["@radix-ui/number@1.1.1", "", {}, "sha512-MkKCwxlXTgz6CFoJx3pCwn07GKp36+aZyu/u2Ln2VrA5DcdyCZkASEDBTd8x5whTQQL5CiYf4prXKLcgQdv29g=="],
 

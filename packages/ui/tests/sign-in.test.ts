@@ -1,22 +1,22 @@
 import { expect, test } from "bun:test"
-import { SurgeClient, type Session } from "@panit/surge-client"
+import { PyratiteClient, type Session } from "@pyratite/client"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { AuthController, AuthRoot, AuthStage, IdentifierInput, PasswordInput } from "@panit/surge-auth-react"
+import { AuthController, AuthRoot, AuthStage, IdentifierInput, PasswordInput } from "@pyratite/auth-react"
 import { inlineAuthOptions } from "../lib/inline-auth"
 import { cachedUserMatchesSession, profileUser } from "../lib/auth-user"
 
 const session = {
-  id: "session", directory_id: "directory", directory_kind: "managed",
+  id: "session", directory_id: "directory", directory_kind: "managed", username: "unrelated-name",
   address: "jane.doe@tenant.test", address_id: "address",
-  identity: { id: "principal", username: "unrelated-name", display_name: "Jane", avatar_url: null, state: "active", created_at: "", updated_at: "" },
+  identity: { id: "principal", directory_id: "directory", username: "unrelated-name", display_name: "Jane", avatar_url: null, state: "active", created_at: "", updated_at: "" },
   issued_at: "", expires_at: "", authenticated_via: "password",
 } satisfies Session
 const success = { session, return_to: null, policy: {} }
 
 function transport(replies: unknown[]) {
   const requests: { url: string; body: Record<string, unknown>; credentials?: string }[] = []
-  const client = new SurgeClient({ baseUrl: "https://surge.test", fetch: (async (url, init) => {
+  const client = new PyratiteClient({ baseUrl: "https://pyratite.test", fetch: (async (url, init) => {
     requests.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : {}, credentials: init?.credentials })
     const reply = replies.shift()
     if (!reply) throw Error("Unexpected request")
@@ -73,7 +73,7 @@ test("optional methods follow domain policy for known and unknown identifiers", 
   expect(capabilities!({ ...identified, next: "password" })).toEqual({ registration: false, passphrase: false })
 })
 
-test("Create account follows Surge's registration answer, not a host domain", () => {
+test("Create account follows Pyratite's registration answer, not a host domain", () => {
   const open = { next: "password" as const, identifier_display: "jane@open.test" }
   expect(inlineAuthOptions().capabilities!(open).registration).toBe(false)
   expect(inlineAuthOptions(() => null).capabilities!(open).registration).toBe(false)

@@ -1,9 +1,9 @@
-import type { RegistrationInfo } from "@panit/surge-client"
-import type { AuthOptions } from "@panit/surge-auth-react"
+import type { RegistrationInfo } from "@pyratite/client"
+import type { AuthOptions } from "@pyratite/auth-react"
 
 /**
  * Explicit deployment policy; never infer optional methods from account existence.
- * Create account is offered for addresses in the domain Surge reports from
+ * Create account is offered for addresses in the domain Pyratite reports from
  * GET /v1/registration while signup is open; `registration` returns that answer,
  * or null until it has been read.
  */

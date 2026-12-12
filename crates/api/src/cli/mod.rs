@@ -1,4 +1,4 @@
-//! herald-api's command line, modelled on surge-server's: `serve` runs the
+//! herald-api's command line, modelled on pyratite-server's: `serve` runs the
 //! server, and each admin command lives in its own module and sets up only
 //! what it needs (see `context`).
 use clap::Parser;
@@ -13,7 +13,7 @@ mod serve_cmd;
 pub use migrate_cmd::migrate;
 pub use serve_cmd::{serve, ServeArgs};
 
-/// Unit commands address a directory by its Surge UUID, never by domain, and
+/// Unit commands address a directory by its Pyratite UUID, never by domain, and
 /// read secrets from stdin, never argv. They print JSON on stdout.
 #[derive(Debug, Parser)]
 #[command(name = "herald-api", about = "Herald mail API server")]

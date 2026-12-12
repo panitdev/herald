@@ -2,16 +2,16 @@ use axum::{
     extract::FromRequestParts,
     http::{header, request::Parts, HeaderMap},
 };
-use surge::{AuthRejection, AuthSession};
+use pyratite::{AuthRejection, AuthSession};
 use uuid::Uuid;
 
 use crate::{error::AppError, models::user::User, state::AppState};
 
 mod provisioning;
 
-/// Verified Surge session identity from the incoming request.
+/// Verified Pyratite session identity from the incoming request.
 #[derive(Debug, Clone)]
-pub struct SurgeIdentity {
+pub struct PyratiteIdentity {
     pub identity_id: Uuid,
     pub username: String,
     pub directory_id: Uuid,
@@ -22,13 +22,13 @@ pub struct SurgeIdentity {
     pub avatar_url: Option<String>,
 }
 
-/// Reads the raw session token out of the `surge_session` cookie, falling back to a
+/// Reads the raw session token out of the `pyratite_session` cookie, falling back to a
 /// `Bearer` token in `Authorization`.
 pub(crate) fn extract_token(headers: &HeaderMap) -> Option<String> {
     if let Some(cookie_header) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
         for cookie in cookie_header.split(';') {
             let cookie = cookie.trim();
-            if let Some(value) = cookie.strip_prefix("surge_session=") {
+            if let Some(value) = cookie.strip_prefix("pyratite_session=") {
                 return Some(value.to_owned());
             }
         }
@@ -40,7 +40,7 @@ pub(crate) fn extract_token(headers: &HeaderMap) -> Option<String> {
     auth_header.strip_prefix("Bearer ").map(str::to_owned)
 }
 
-impl FromRequestParts<AppState> for SurgeIdentity {
+impl FromRequestParts<AppState> for PyratiteIdentity {
     type Rejection = AppError;
 
     async fn from_request_parts(
@@ -54,7 +54,7 @@ impl FromRequestParts<AppState> for SurgeIdentity {
                 AuthRejection::ServiceUnavailable(message) => AppError::ServiceUnavailable(message),
             })?;
 
-        Ok(SurgeIdentity {
+        Ok(PyratiteIdentity {
             identity_id: session.identity.id.into(),
             username: session.claims.username,
             directory_id: session.claims.directory_id,
@@ -70,7 +70,7 @@ impl FromRequestParts<AppState> for SurgeIdentity {
     }
 }
 
-impl SurgeIdentity {
+impl PyratiteIdentity {
     /// Returns the local `User` row, provisioning it (with default mailboxes) on first login.
     /// Safe to call concurrently — uses ON CONFLICT DO NOTHING for idempotent inserts.
     pub async fn resolve_user(&self, state: &AppState) -> Result<User, AppError> {
@@ -89,7 +89,7 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let identity = SurgeIdentity::from_request_parts(parts, state).await?;
+        let identity = PyratiteIdentity::from_request_parts(parts, state).await?;
         let user = identity.resolve_user(state).await?;
         Ok(AuthUser(user))
     }

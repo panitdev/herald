@@ -1,4 +1,4 @@
-//! Sender resolution within the caller's Surge directory.
+//! Sender resolution within the caller's Pyratite directory.
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, SelectableHelper};
 use diesel_async::RunQueryDsl;
 
@@ -39,10 +39,10 @@ pub fn build_from_record(
 /// Resolve the sender for `user_id` sending from `from_domain`.
 ///
 /// A directory sends only through its own live sender, and only from its mail
-/// domain: the one domain Surge reports verified for it. Both come from the
-/// status the reconcile job caches, never from Surge directly: the plan keeps
-/// Surge off the mail path, so a Surge outage does not stop sending. A domain
-/// Surge stops verifying stops sending at the next reconcile pass (at most
+/// domain: the one domain Pyratite reports verified for it. Both come from the
+/// status the reconcile job caches, never from Pyratite directly: the plan keeps
+/// Pyratite off the mail path, so a Pyratite outage does not stop sending. A domain
+/// Pyratite stops verifying stops sending at the next reconcile pass (at most
 /// three minutes).
 pub async fn resolve_sender(
     state: &AppState,

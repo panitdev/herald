@@ -67,10 +67,10 @@ pub struct SenderView {
     pub has_secret: bool,
     /// The operator's switch.
     pub enabled: bool,
-    /// Enabled, Surge (as last cached) verifies the directory's domain, and its
+    /// Enabled, Pyratite (as last cached) verifies the directory's domain, and its
     /// SPF, DKIM and DMARC records pass.
     pub live: bool,
-    /// The directory's mail domain as last cached from Surge.
+    /// The directory's mail domain as last cached from Pyratite.
     pub mail_domain: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -122,7 +122,7 @@ async fn view(
 impl Units {
     /// Create the directory's sender, or replace its provider and credentials.
     /// Replacing keeps the sender's ID and the operator's `enabled` switch.
-    /// Refused when Surge reports no verified domain for the directory or the
+    /// Refused when Pyratite reports no verified domain for the directory or the
     /// credentials are incomplete. Returns whether a sender was created.
     pub async fn set_sender(
         &self,

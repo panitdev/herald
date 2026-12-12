@@ -1,5 +1,5 @@
 //! Read-only listing. Operators manage units with the `herald-api receiver`
-//! commands until Surge directory roles exist.
+//! commands until Pyratite directory roles exist.
 use crate::{
     auth::AuthUser, error::ApiResult, mail_domains, models::email_receiver::EmailReceiverRecord,
     receivers, state::AppState,
@@ -11,7 +11,7 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct EmailReceiverResponse {
     id: String,
-    /// The Surge directory that owns this receiver.
+    /// The Pyratite directory that owns this receiver.
     directory_id: String,
     display_name: String,
     /// Staging endpoint herald drains recovered mail from, when configured.
@@ -22,9 +22,9 @@ pub struct EmailReceiverResponse {
     access: String,
     /// The operator's switch.
     enabled: bool,
-    /// Live: enabled and Surge (as last checked) verifies the directory's domain.
+    /// Live: enabled and Pyratite (as last checked) verifies the directory's domain.
     is_active: bool,
-    /// The directory's mail domain as last checked with Surge.
+    /// The directory's mail domain as last checked with Pyratite.
     mail_domain: Option<String>,
     /// Whether the domain's MX record passes. Reported only; never gates inbound.
     mx_passing: bool,

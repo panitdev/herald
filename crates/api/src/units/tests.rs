@@ -1,4 +1,4 @@
-//! Service-layer tests against disposable databases and a mock Surge (see
+//! Service-layer tests against disposable databases and a mock Pyratite (see
 //! `crate::directory_tests::scratch`).
 use std::sync::Arc;
 
@@ -70,7 +70,7 @@ async fn receivers_are_created_rotated_switched_and_one_per_directory() {
         .unwrap();
     }
 
-    // Surge must report a verified domain: none for an unknown or other
+    // Pyratite must report a verified domain: none for an unknown or other
     // directory, nor for an unverified one. Nothing is written.
     bad_request(
         units
@@ -188,7 +188,7 @@ async fn receivers_are_created_rotated_switched_and_one_per_directory() {
     );
 
     // A token belongs to one receiver only, or inbound would be ambiguous.
-    // The other directory gets a domain by Surge moving it there.
+    // The other directory gets a domain by Pyratite moving it there.
     reply.write().await.1["directory_id"] = json!(OTHER);
     bad_request(
         units
@@ -534,7 +534,7 @@ async fn sender_set_creates_then_replaces_the_directory_sender() {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
-async fn records_are_set_shown_and_checked_for_the_surge_domain() {
+async fn records_are_set_shown_and_checked_for_the_pyratite_domain() {
     let (state, admin, name, server, reply, _) = scratch().await;
     let units = units(&state);
     let input = || RecordsInput {
@@ -618,7 +618,7 @@ async fn records_are_set_shown_and_checked_for_the_surge_domain() {
         .await
         .unwrap();
 
-    // The check reports Surge, MX (diagnostic) and outbound, and unit liveness.
+    // The check reports Pyratite, MX (diagnostic) and outbound, and unit liveness.
     {
         let mut conn = state.db.get().await.unwrap();
         conn.batch_execute(
@@ -634,18 +634,18 @@ async fn records_are_set_shown_and_checked_for_the_surge_domain() {
         .check_mail(DEFAULT_DIRECTORY_ID, &NoMxDns)
         .await
         .unwrap();
-    assert_eq!(check.surge_domain.as_deref(), Some("tenant.test"));
+    assert_eq!(check.pyratite_domain.as_deref(), Some("tenant.test"));
     assert!(!check.mx_passing && check.outbound_passing);
     assert!(check.receiver.as_ref().is_some_and(|r| r.enabled && r.live));
     assert!(check.sender.as_ref().is_some_and(|s| s.enabled && s.live));
 
-    // Surge no longer verifying the domain shows at once and is cached.
+    // Pyratite no longer verifying the domain shows at once and is cached.
     reply.write().await.1["verified_at"] = json!(null);
     let check = units
         .check_mail(DEFAULT_DIRECTORY_ID, &TestDns(true))
         .await
         .unwrap();
-    assert_eq!(check.surge_domain, None);
+    assert_eq!(check.pyratite_domain, None);
     assert!(check.mail.is_none() && !check.outbound_passing);
     assert!(check.receiver.is_some_and(|r| r.enabled && !r.live));
     assert!(check.sender.is_some_and(|s| s.enabled && !s.live));
@@ -660,14 +660,14 @@ async fn records_are_set_shown_and_checked_for_the_surge_domain() {
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
 async fn a_directory_herald_has_never_seen_can_be_configured() {
     // The cutover's new open directory: no user and no unit yet, so no row in
-    // Herald's `directories` until Surge reports its domain.
+    // Herald's `directories` until Pyratite reports its domain.
     let (state, admin, name, server, reply, _) = scratch().await;
     let units = units(&state);
     let fresh = Uuid::from_u128(3);
-    // A directory Surge does not know is never registered.
+    // A directory Pyratite does not know is never registered.
     bad_request(units.show_records(fresh).await, "no verified domain");
     let check = units.check_mail(fresh, &TestDns(true)).await.unwrap();
-    assert_eq!(check.surge_domain, None);
+    assert_eq!(check.pyratite_domain, None);
     {
         let mut conn = state.db.get().await.unwrap();
         assert_eq!(
@@ -682,7 +682,7 @@ async fn a_directory_herald_has_never_seen_can_be_configured() {
     }
     reply.write().await.1["directory_id"] = json!(fresh);
     let check = units.check_mail(fresh, &TestDns(true)).await.unwrap();
-    assert_eq!(check.surge_domain.as_deref(), Some("tenant.test"));
+    assert_eq!(check.pyratite_domain.as_deref(), Some("tenant.test"));
     assert!(check.receiver.is_none() && check.sender.is_none());
     let (receiver, token) = units
         .create_receiver(fresh, "https://w.test", None, TokenSource::Generate)

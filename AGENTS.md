@@ -22,10 +22,10 @@ It uses **PostgreSQL** (via diesel + diesel-async) for relational data, a local
 filesystem blob store for raw email bodies and attachments, and an in-process
 `RealtimeHub` that serves WebSocket connections for mailbox events.
 
-The `herald-api` binary takes a subcommand, like `surge-server`; with none it
+The `herald-api` binary takes a subcommand, like `pyratite-server`; with none it
 prints help and exits. `serve` runs the server; admin commands live in
 `crates/api/src/cli/`, one module each, and set up only what they need (the
-database, Surge access), never the server's full state.
+database, Pyratite access), never the server's full state.
 
 ```
 herald-api serve     # run the API (the Docker image's default command)
@@ -63,25 +63,25 @@ Each receiver has its own worker deployment and its own bucket: the top level of
 `wrangler.jsonc` is the default directory's (`herald-inbound`), and every other
 receiver is a named Wrangler environment with its own bucket (`--env <name>`).
 
-Receivers and senders belong to a **Surge directory**. A user may use only
+Receivers and senders belong to a **Pyratite directory**. A user may use only
 units in their own directory; operators administer units with the
-`herald-api receiver|sender|mail` commands until Surge directory roles are
+`herald-api receiver|sender|mail` commands until Pyratite directory roles are
 available. The commands are thin wrappers over `crates/api/src/units/`, the
 service layer the directory-admin UI will reuse. They take a directory ID,
-never a domain: the domain is the one Surge reports verified for the directory
+never a domain: the domain is the one Pyratite reports verified for the directory
 (remote service tokens need `domain_read`), and creating a receiver or setting
 a sender is refused without one. Secrets come from stdin, never argv. Nothing
 is configured from the environment: there is no system receiver, no env
 sender, and no `HERALD_INTERNAL_SECRET`. A receiver has one token, used in both
 directions; the worker holds it as `HERALD_RECEIVER_TOKEN`. A directory has at
 most one receiver and one sender, and they serve the directory's single
-Surge-verified domain; units store no domain. Liveness is computed, never
-stored: a receiver is live while `enabled` (the operator's switch) and Surge,
+Pyratite-verified domain; units store no domain. Liveness is computed, never
+stored: a receiver is live while `enabled` (the operator's switch) and Pyratite,
 as cached in `mail_domains`, verifies its directory's domain; a sender also
 needs SPF, DKIM and DMARC to pass. MX is diagnostic only. One reconciliation
-job refreshes the cached Surge status per directory and the mail DNS every
-three minutes and never writes units; a failed Surge read or DNS lookup keeps
-the last result. Mail paths never call Surge. Pending mail without a receiver
+job refreshes the cached Pyratite status per directory and the mail DNS every
+three minutes and never writes units; a failed Pyratite read or DNS lookup keeps
+the last result. Mail paths never call Pyratite. Pending mail without a receiver
 is retained, never delivered elsewhere, and `receiver delete` is refused while
 the receiver holds undelivered or staged mail. See
 `internal-docs/email-units.md`.
@@ -125,14 +125,14 @@ When you have updated routes, have routeTree.gen.ts regenerated and staged befor
 
 ## Browser interaction
 
-Use `http://localhost:3000` for real browser testing. Run the API in Surge test
-mode (`SURGE_TEST_PROVIDER=true` plus `cargo run -p herald-api --features
+Use `http://localhost:3000` for real browser testing. Run the API in Pyratite test
+mode (`PYRATITE_TEST_PROVIDER=true` plus `cargo run -p herald-api --features
 test-provider -- serve`); every request is then authenticated as a fixed test identity,
 so no login or cookie domain is needed.
 
 ## Build & Test
 
-The `herald-api` binary takes a subcommand, like `surge-server`; with none it
+The `herald-api` binary takes a subcommand, like `pyratite-server`; with none it
 prints help and exits. Admin commands live in `crates/api/src/cli/`, one module
 each, and set up only what they need, never the server's full state.
 
@@ -141,7 +141,7 @@ cargo run -p herald-api -- serve     # run the API (bun dev:api); the image's de
 cargo run -p herald-api -- migrate   # apply migrations and exit (bun db:migrate)
 cargo run -p herald-api -- --help    # list every subcommand
 
-# Mail units, per directory (ID from Surge); secrets on stdin, JSON on stdout
+# Mail units, per directory (ID from Pyratite); secrets on stdin, JSON on stdout
 herald-api receiver create <directory-id> --worker-url <url> [--name <n>] [--token-stdin]
 herald-api receiver list|rotate-token|set-worker-url|enable|disable|delete ...
 herald-api sender set <directory-id> resend --api-key-stdin
@@ -160,7 +160,7 @@ cargo clippy -p herald-api --all-targets --features test-provider
 bun test:receiver && bun typecheck:receiver   # the Cloudflare worker
 ```
 
-Browser testing: run the API in Surge test mode (`SURGE_TEST_PROVIDER=true` plus
+Browser testing: run the API in Pyratite test mode (`PYRATITE_TEST_PROVIDER=true` plus
 `cargo run -p herald-api --features test-provider -- serve`).
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:46cd31e7 -->

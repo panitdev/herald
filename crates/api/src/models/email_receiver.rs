@@ -11,7 +11,7 @@ use crate::schema::email_receivers;
 /// `inbound_token_hash` is a credential digest. Use
 /// `crate::routes::email_receivers::EmailReceiverResponse` for public output.
 ///
-/// Units are owned by a Surge directory.
+/// Units are owned by a Pyratite directory.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = email_receivers)]
@@ -29,7 +29,7 @@ pub struct EmailReceiverRecord {
     pub enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-    /// The Surge directory that owns this receiver.
+    /// The Pyratite directory that owns this receiver.
     pub directory_id: uuid::Uuid,
 }
 

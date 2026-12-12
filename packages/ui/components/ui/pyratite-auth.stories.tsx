@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 
-import { Reauth, SurgeAuthProvider } from "@/components/ui/surge-auth"
+import { Reauth, PyratiteAuthProvider } from "@/components/ui/pyratite-auth"
 import { HeraldLogo } from "@/components/ui/logos"
 import { API_URL } from "@/lib/env"
 
@@ -15,7 +15,7 @@ const meta = {
     (Story) => (
       // `autoRefresh={false}` keeps the story off the whoami request; the flow
       // itself still talks to the perimeter when submitted.
-      <SurgeAuthProvider
+      <PyratiteAuthProvider
         baseUrl={API_URL}
         mode="inline"
         mark={<HeraldLogo size={28} />}
@@ -24,7 +24,7 @@ const meta = {
         <div className="h-[320px]">
           <Story />
         </div>
-      </SurgeAuthProvider>
+      </PyratiteAuthProvider>
     ),
   ],
 } satisfies Meta<typeof Reauth>

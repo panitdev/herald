@@ -8,7 +8,7 @@ use diesel::{
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use uuid::Uuid;
 
-use super::SurgeIdentity;
+use super::PyratiteIdentity;
 use crate::{error::AppError, ids::IdGen, mailboxes::ensure_system_mailboxes, models::user::User};
 
 #[derive(QueryableByName)]
@@ -58,14 +58,14 @@ async fn lookup(
         .map_err(|err| AppError::db(err, "auth.resolve_user.lookup"))
 }
 
-fn verify(user: StoredUser, session: &SurgeIdentity) -> Result<User, AppError> {
+fn verify(user: StoredUser, session: &PyratiteIdentity) -> Result<User, AppError> {
     if user.surge_address_id != session.address_id
         || user.directory_id != session.directory_id
         || !user.address.eq_ignore_ascii_case(&session.address)
     {
         tracing::warn!(user_id = user.id, identity_id = %session.identity_id,
             stored_address_id = %user.surge_address_id, session_address_id = %session.address_id,
-            "refusing Surge session with changed address or directory");
+            "refusing Pyratite session with changed address or directory");
         return Err(AppError::Unauthorized(
             "session address does not match provisioned user".into(),
         ));
@@ -89,7 +89,7 @@ fn verify(user: StoredUser, session: &SurgeIdentity) -> Result<User, AppError> {
 pub(super) async fn resolve_user(
     conn: &mut AsyncPgConnection,
     ids: &IdGen,
-    session: &SurgeIdentity,
+    session: &PyratiteIdentity,
 ) -> Result<User, AppError> {
     conn.transaction::<_, AppError, _>(|conn| Box::pin(async move {
         if let Some(user) = lookup(conn, session.identity_id).await? {
@@ -100,12 +100,12 @@ pub(super) async fn resolve_user(
             .ok_or_else(|| AppError::Unauthorized("session has no valid mail address".into()))?;
 
         tracing::debug!(identity_id = %session.identity_id, directory_id = %session.directory_id,
-            directory_kind = %session.directory_kind, "provisioning user from Surge session");
+            directory_kind = %session.directory_kind, "provisioning user from Pyratite session");
         sql_query("INSERT INTO directories (id) VALUES ($1) ON CONFLICT DO NOTHING")
             .bind::<SqlUuid, _>(session.directory_id).execute(conn).await
             .map_err(|err| AppError::db(err, "auth.resolve_user.insert_directory"))?;
 
-        // Never overwrite a Surge ID on conflict: a reused name must not grant
+        // Never overwrite a Pyratite ID on conflict: a reused name must not grant
         // access to the mailbox belonging to its previous address ID.
         let address = sql_query("INSERT INTO addresses (id, address, surge_address_id)
             VALUES ($1, $2, $3)
@@ -116,7 +116,7 @@ pub(super) async fn resolve_user(
             .map_err(|err| AppError::db(err, "auth.resolve_user.ensure_address"))?
             .ok_or_else(|| {
                 tracing::warn!(identity_id = %session.identity_id, address_id = %session.address_id,
-                    "refusing to replace an existing Surge address ID");
+                    "refusing to replace an existing Pyratite address ID");
                 AppError::Unauthorized("address is already provisioned with another ID".into())
             })?;
 
@@ -141,13 +141,13 @@ mod tests {
 
     const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
-    fn session() -> SurgeIdentity {
-        SurgeIdentity {
+    fn session() -> PyratiteIdentity {
+        PyratiteIdentity {
             identity_id: Uuid::new_v4(),
             directory_id: Uuid::new_v4(),
             directory_kind: "managed".into(),
             username: "local-name".into(),
-            address: "surge-chosen@tenant.test".into(),
+            address: "pyratite-chosen@tenant.test".into(),
             address_id: Uuid::new_v4(),
             display_name: "Session display name".into(),
             avatar_url: None,

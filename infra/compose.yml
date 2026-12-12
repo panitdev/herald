@@ -11,19 +11,19 @@ services:
       API_PORT: 3001
       BLOB_STORE_ROOT: /data/blobs
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
-      SURGE_URL: ${SURGE_URL:-http://localhost:3000}
+      PYRATITE_URL: ${PYRATITE_URL:-http://localhost:3000}
       # Needs the `introspect`, `browser_proxy` and `domain_read` grants
       # (domain_read: the reconcile job and the receiver/sender/mail commands
       # read each directory's verified domain):
-      #   surge-server svc create --name herald \
+      #   pyratite-server svc create --name herald \
       #     --grant introspect --grant browser_proxy --grant domain_read
-      # Without browser_proxy, Surge refuses the end-user address herald
+      # Without browser_proxy, Pyratite refuses the end-user address herald
       # forwards and keys login rate limits on this container instead, so a
       # handful of failed logins locks out every user.
-      SURGE_SERVICE_TOKEN: ${SURGE_SERVICE_TOKEN:?SURGE_SERVICE_TOKEN must be set}
-      SURGE_COOKIE_DOMAIN: ${SURGE_COOKIE_DOMAIN:-.panit.dev}
-      SURGE_SESSION_TTL_HOURS: ${SURGE_SESSION_TTL_HOURS:-720}
-      # Origin the UI is served from. Required — herald mounts Surge's browser
+      PYRATITE_SERVICE_TOKEN: ${PYRATITE_SERVICE_TOKEN:?PYRATITE_SERVICE_TOKEN must be set}
+      PYRATITE_COOKIE_DOMAIN: ${PYRATITE_COOKIE_DOMAIN:-.panit.dev}
+      PYRATITE_SESSION_TTL_HOURS: ${PYRATITE_SESSION_TTL_HOURS:-720}
+      # Origin the UI is served from. Required — herald mounts Pyratite's browser
       # perimeter at /v1 and uses this as its allowed origin, so the API
       # refuses to start without it. Comma-separated for multiple origins.
       CORS_ORIGIN: ${CORS_ORIGIN:-https://herald.panit.dev}

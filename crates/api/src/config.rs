@@ -4,12 +4,12 @@ use std::path::PathBuf;
 #[derive(Clone, Debug)]
 pub struct Config {
     pub database_url: String,
-    pub surge_mode: SurgeMode,
-    pub surge_cookie_domain: String,
+    pub pyratite_mode: PyratiteMode,
+    pub pyratite_cookie_domain: String,
     /// Session lifetime handed to the browser router. Embedded mode also uses
     /// it as the engine's session TTL; in remote mode the upstream
-    /// surge-server owns expiry and this only describes it.
-    pub surge_session_ttl_hours: u64,
+    /// pyratite-server owns expiry and this only describes it.
+    pub pyratite_session_ttl_hours: u64,
     pub blob_store_root: PathBuf,
     pub api_port: u16,
     pub cors_origins: Vec<String>,
@@ -18,7 +18,7 @@ pub struct Config {
 }
 
 #[derive(Clone, Debug)]
-pub enum SurgeMode {
+pub enum PyratiteMode {
     #[cfg(feature = "test-provider")]
     Test,
     Remote {
@@ -30,8 +30,8 @@ pub enum SurgeMode {
     },
 }
 
-impl SurgeMode {
-    /// Reads only the Surge variables, so admin commands can reach Surge
+impl PyratiteMode {
+    /// Reads only the Pyratite variables, so admin commands can reach Pyratite
     /// without the server's full configuration.
     pub fn from_env() -> Self {
         Self::try_from_env().unwrap_or_else(|err| panic!("{err}"))
@@ -40,19 +40,20 @@ impl SurgeMode {
     /// `from_env` as an error rather than a panic, for admin commands.
     pub fn try_from_env() -> Result<Self, String> {
         #[cfg(feature = "test-provider")]
-        if env::var("SURGE_TEST_PROVIDER").as_deref() == Ok("true") {
+        if env::var("PYRATITE_TEST_PROVIDER").as_deref() == Ok("true") {
             return Ok(Self::Test);
         }
 
-        Ok(match env::var("SURGE_MODE").as_deref() {
+        Ok(match env::var("PYRATITE_MODE").as_deref() {
             Ok("embedded") => Self::Embedded {
-                pepper: env::var("SURGE_PEPPER")
-                    .map_err(|_| "SURGE_PEPPER must be set in embedded mode".to_owned())?,
+                pepper: env::var("PYRATITE_PEPPER")
+                    .map_err(|_| "PYRATITE_PEPPER must be set in embedded mode".to_owned())?,
             },
             _ => Self::Remote {
-                url: env::var("SURGE_URL").unwrap_or_else(|_| "http://localhost:3000".to_owned()),
-                service_token: env::var("SURGE_SERVICE_TOKEN")
-                    .map_err(|_| "SURGE_SERVICE_TOKEN must be set in remote mode".to_owned())?,
+                url: env::var("PYRATITE_URL")
+                    .unwrap_or_else(|_| "http://localhost:3000".to_owned()),
+                service_token: env::var("PYRATITE_SERVICE_TOKEN")
+                    .map_err(|_| "PYRATITE_SERVICE_TOKEN must be set in remote mode".to_owned())?,
             },
         })
     }
@@ -62,16 +63,16 @@ impl SurgeMode {
 /// fixed domain, is Herald's default directory, so the migrated deployment
 /// units serve test sessions. Auth and domain reads share this one fixture.
 #[cfg(feature = "test-provider")]
-pub fn surge_test_config() -> surge::TestConfig {
-    surge::TestConfig {
+pub fn pyratite_test_config() -> pyratite::TestConfig {
+    pyratite::TestConfig {
         directory_id: crate::directories::DEFAULT_DIRECTORY_ID,
-        ..surge::TestConfig::default()
+        ..pyratite::TestConfig::default()
     }
 }
 
-/// Session lifetime in hours: `SURGE_SESSION_TTL_HOURS`, default 30 days.
-pub fn surge_session_ttl_hours() -> u64 {
-    env::var("SURGE_SESSION_TTL_HOURS")
+/// Session lifetime in hours: `PYRATITE_SESSION_TTL_HOURS`, default 30 days.
+pub fn pyratite_session_ttl_hours() -> u64 {
+    env::var("PYRATITE_SESSION_TTL_HOURS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(720)
@@ -92,10 +93,10 @@ impl Config {
     pub fn from_env() -> Self {
         Self {
             database_url: env::var("DATABASE_URL").expect("DATABASE_URL must be set"),
-            surge_mode: SurgeMode::from_env(),
-            surge_cookie_domain: env::var("SURGE_COOKIE_DOMAIN")
+            pyratite_mode: PyratiteMode::from_env(),
+            pyratite_cookie_domain: env::var("PYRATITE_COOKIE_DOMAIN")
                 .unwrap_or_else(|_| ".panit.dev".to_owned()),
-            surge_session_ttl_hours: surge_session_ttl_hours(),
+            pyratite_session_ttl_hours: pyratite_session_ttl_hours(),
             blob_store_root: env::var("BLOB_STORE_ROOT")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from("./data/blobs")),

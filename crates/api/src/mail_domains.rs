@@ -1,10 +1,10 @@
-//! Mail DNS configuration, the cached Surge status, unit liveness, and the
+//! Mail DNS configuration, the cached Pyratite status, unit liveness, and the
 //! single reconcile job.
 //!
 //! Liveness is computed, never stored: a receiver is live while it is enabled
-//! and Surge (as last cached) reports its directory's domain verified; a sender
+//! and Pyratite (as last cached) reports its directory's domain verified; a sender
 //! additionally needs SPF, DKIM and DMARC to pass. MX is diagnostic only. The
-//! job only refreshes the cached Surge and DNS status; it never writes units.
+//! job only refreshes the cached Pyratite and DNS status; it never writes units.
 use async_trait::async_trait;
 use std::collections::BTreeSet;
 
@@ -303,10 +303,10 @@ pub async fn refresh(db: &DbPool, name: &str, dns: &dyn Dns) -> Result<(), AppEr
     Ok(())
 }
 
-/// Cache what Surge reports for `directory_id`: its one verified mail domain,
+/// Cache what Pyratite reports for `directory_id`: its one verified mail domain,
 /// or none. Ownership is keyed by domain, so this also takes `domain` from any
 /// directory that held it before.
-pub async fn record_surge_status(
+pub async fn record_pyratite_status(
     db: &DbPool,
     directory_id: Uuid,
     domain: Option<&str>,
@@ -326,7 +326,7 @@ pub async fn record_surge_status(
             };
             let released: Vec<String> = others.select(mail_domains::name).load(conn).await?;
             for name in released {
-                tracing::info!(domain = name, %directory_id, "Surge no longer reports the domain verified for the directory");
+                tracing::info!(domain = name, %directory_id, "Pyratite no longer reports the domain verified for the directory");
                 diesel::update(mail_domains::table.find(&name))
                     .set((
                         mail_domains::directory_id.eq(None::<Uuid>),
@@ -363,7 +363,7 @@ pub async fn record_surge_status(
     .await
 }
 
-/// The directory's mail domain as last cached from Surge, with its checks.
+/// The directory's mail domain as last cached from Pyratite, with its checks.
 pub async fn directory_domain(
     conn: &mut AsyncPgConnection,
     directory_id: Uuid,
@@ -377,7 +377,7 @@ pub async fn directory_domain(
     Ok(row.map(|(name, status)| (name, serde_json::from_value(status).unwrap_or_default())))
 }
 
-/// A receiver is live while enabled and Surge (as cached) reports its
+/// A receiver is live while enabled and Pyratite (as cached) reports its
 /// directory's domain verified. MX does not count.
 pub fn receiver_is_live(enabled: bool, domain: Option<&(String, Checks)>) -> bool {
     enabled && domain.is_some()
@@ -424,15 +424,17 @@ async fn directories_to_check(state: &AppState) -> Result<BTreeSet<Uuid>, AppErr
     Ok(directories)
 }
 
-/// Refresh the cached Surge status per directory, then the mail DNS of every
-/// domain a directory holds. A failed Surge read or DNS lookup keeps the last
+/// Refresh the cached Pyratite status per directory, then the mail DNS of every
+/// domain a directory holds. A failed Pyratite read or DNS lookup keeps the last
 /// result. Units are never written: liveness is computed from this cache.
 pub async fn reconcile(state: &AppState, dns: &dyn Dns) -> Result<(), AppError> {
     for directory_id in directories_to_check(state).await? {
-        match domains::directory_mail_domain(&state.surge, directory_id).await {
-            Ok(domain) => record_surge_status(&state.db, directory_id, domain.as_deref()).await?,
+        match domains::directory_mail_domain(&state.pyratite, directory_id).await {
+            Ok(domain) => {
+                record_pyratite_status(&state.db, directory_id, domain.as_deref()).await?
+            }
             Err(e) => {
-                tracing::warn!(%directory_id, error = %e, "Surge domain read failed; keeping the cached status")
+                tracing::warn!(%directory_id, error = %e, "Pyratite domain read failed; keeping the cached status")
             }
         }
     }

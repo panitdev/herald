@@ -33,7 +33,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { useSettings } from "@/lib/settings-store"
 import { useAuth } from "@/lib/auth-store"
-import { useSurgeAuth } from "@/components/ui/surge-auth"
+import { usePyratiteAuth } from "@/components/ui/pyratite-auth"
 import { toast } from "sonner"
 
 const LANGUAGE_OPTIONS = [
@@ -49,7 +49,7 @@ type Props = {
 export function ProfileMenu({ onOpenSettings }: Props) {
   const { settings, updateSettings, resolvedTheme } = useSettings()
   const { user } = useAuth()
-  const { logout, client } = useSurgeAuth()
+  const { logout, client } = usePyratiteAuth()
   const { t } = useTranslation()
 
   const ThemeIcon =

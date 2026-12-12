@@ -1,8 +1,8 @@
 //! DATABASE_URL=... cargo test -p herald-api directory_tests -- --ignored
-//! All fixtures live in disposable databases, with a mock Surge service.
+//! All fixtures live in disposable databases, with a mock Pyratite service.
 use crate::{
     auth::AuthUser,
-    config::{Config, SurgeMode},
+    config::{Config, PyratiteMode},
     directories::DEFAULT_DIRECTORY_ID,
     email::registry,
     error::AppError,
@@ -41,7 +41,7 @@ pub(crate) async fn scratch() -> (
             "name": "tenant.test", "directory_id": DEFAULT_DIRECTORY_ID, "verified_at": "2026-12-01T00:00:00Z"
         }),
     )));
-    // Every request reaching the mock Surge, on any path, is counted.
+    // Every request reaching the mock Pyratite, on any path, is counted.
     let hits = Arc::new(AtomicUsize::new(0));
     let counter = hits.clone();
     let app = Router::new().route("/v1/domains/tenant.test", get(|State(reply): State<Arc<RwLock<(StatusCode, Value)>>>, headers: HeaderMap| async move {
@@ -70,7 +70,7 @@ pub(crate) async fn scratch() -> (
             next.run(request)
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let surge_url = format!("http://{}", listener.local_addr().unwrap());
+    let pyratite_url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let base = std::env::var("DATABASE_URL").expect("DATABASE_URL required");
     let name = format!("herald_units_{}", Uuid::new_v4().simple());
@@ -91,12 +91,12 @@ pub(crate) async fn scratch() -> (
     .unwrap();
     let config = Config {
         database_url: database_url.clone(),
-        surge_mode: SurgeMode::Remote {
-            url: surge_url.clone(),
+        pyratite_mode: PyratiteMode::Remote {
+            url: pyratite_url.clone(),
             service_token: "domain-reader".into(),
         },
-        surge_cookie_domain: "localhost".into(),
-        surge_session_ttl_hours: 1,
+        pyratite_cookie_domain: "localhost".into(),
+        pyratite_session_ttl_hours: 1,
         blob_store_root: std::path::PathBuf::from("/tmp/herald-directory-tests"),
         api_port: 0,
         cors_origins: vec!["http://localhost:3000".into()],
@@ -104,8 +104,8 @@ pub(crate) async fn scratch() -> (
         snowflake_node_id: 1,
     };
     let http = reqwest::Client::new();
-    let auth = surge::remote(surge::RemoteConfig {
-        base_url: surge_url.parse().unwrap(),
+    let auth = pyratite::remote(pyratite::RemoteConfig {
+        base_url: pyratite_url.parse().unwrap(),
         service_token: secrecy::SecretString::from("domain-reader"),
         cache_ttl: std::time::Duration::from_secs(1),
         cache_max_entries: 10,
@@ -113,8 +113,8 @@ pub(crate) async fn scratch() -> (
     })
     .await
     .unwrap();
-    let surge = crate::domains::SurgeAccess::connect(
-        &config.surge_mode,
+    let pyratite = crate::domains::PyratiteAccess::connect(
+        &config.pyratite_mode,
         &database_url,
         std::time::Duration::from_secs(3600),
         http.clone(),
@@ -130,7 +130,7 @@ pub(crate) async fn scratch() -> (
         config,
         http,
         auth,
-        surge,
+        pyratite,
         ids: crate::ids::IdGen::new(1, 1),
         realtime: Default::default(),
     };
@@ -202,7 +202,7 @@ async fn directory_units_are_isolated_in_listing_and_binding() {
                 .await
                 .is_ok()
         );
-        // Surge verifies no domain for the other directory, so it cannot send.
+        // Pyratite verifies no domain for the other directory, so it cannot send.
         assert!(matches!(
             registry::resolve_sender_for_address(&state, 2, "bob@other.test").await,
             Err(AppError::BadRequest(message)) if message.contains("no verified mail domain")
@@ -282,7 +282,7 @@ pub(crate) fn units(state: &AppState) -> crate::units::Units {
     crate::units::Units {
         db: state.db.clone(),
         ids: state.ids.clone(),
-        surge: state.surge.clone(),
+        pyratite: state.pyratite.clone(),
         workers: state.workers.clone(),
     }
 }
@@ -406,7 +406,7 @@ async fn check_status(conn: &mut AsyncPgConnection) -> (Value, Option<String>) {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
-async fn units_serve_their_directorys_surge_domain_once_mail_dns_passes() {
+async fn units_serve_their_directorys_pyratite_domain_once_mail_dns_passes() {
     use crate::mail_domains;
     let (state, admin, name, server, reply, _) = scratch().await;
     {
@@ -464,7 +464,7 @@ async fn units_serve_their_directorys_surge_domain_once_mail_dns_passes() {
                 .unwrap();
             assert_eq!(active(&mut conn, 1).await, (true, true));
         }
-        // A failed Surge read keeps the cached status rather than guessing.
+        // A failed Pyratite read keeps the cached status rather than guessing.
         for status in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::FORBIDDEN] {
             *reply.write().await = (status, json!({}));
             mail_domains::reconcile(&state, &TestDns(true))
@@ -489,7 +489,7 @@ async fn units_serve_their_directorys_surge_domain_once_mail_dns_passes() {
                     .unwrap(),
             0
         );
-        // Surge moving the domain to another directory moves liveness with it.
+        // Pyratite moving the domain to another directory moves liveness with it.
         *reply.write().await = (
             StatusCode::OK,
             json!({"name":"tenant.test","directory_id":"00000000-0000-0000-0000-000000000002","verified_at":"2026-12-01T00:00:00Z"}),
@@ -707,9 +707,9 @@ async fn recovery_retains_suspended_receiver_mail_and_delivers_after_reverificat
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
-async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
+async fn a_directory_sends_only_through_its_sender_from_its_pyratite_domain() {
     use crate::mail_domains;
-    let (state, admin, name, server, reply, surge_hits) = scratch().await;
+    let (state, admin, name, server, reply, pyratite_hits) = scratch().await;
     {
         let mut conn = state.db.get().await.unwrap();
         conn.batch_execute(
@@ -720,19 +720,19 @@ async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
         )
         .await
         .unwrap();
-        // Sending reads only the cached status: it never reaches Surge.
+        // Sending reads only the cached status: it never reaches Pyratite.
         let send = |from: &'static str| {
             let state = state.clone();
-            let surge_hits = surge_hits.clone();
+            let pyratite_hits = pyratite_hits.clone();
             async move {
-                let before = AtomicUsize::load(&surge_hits, Ordering::SeqCst);
+                let before = AtomicUsize::load(&pyratite_hits, Ordering::SeqCst);
                 let result = registry::resolve_sender_for_address(&state, 1, from)
                     .await
                     .map(|_| ());
                 assert_eq!(
-                    AtomicUsize::load(&surge_hits, Ordering::SeqCst),
+                    AtomicUsize::load(&pyratite_hits, Ordering::SeqCst),
                     before,
-                    "sending called Surge"
+                    "sending called Pyratite"
                 );
                 result
             }
@@ -784,7 +784,7 @@ async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
         mail_domains::reconcile(&state, &NoMxDns).await.unwrap();
         assert!(send("alice@tenant.test").await.is_ok());
 
-        // The domain stops counting once the job sees Surge report it
+        // The domain stops counting once the job sees Pyratite report it
         // unverified, owned elsewhere, or the directory unknown.
         let verified = reply.read().await.clone();
         for response in [
@@ -799,7 +799,10 @@ async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
             (StatusCode::NOT_FOUND, json!({})),
         ] {
             *reply.write().await = response;
-            assert!(send("alice@tenant.test").await.is_ok(), "read Surge live");
+            assert!(
+                send("alice@tenant.test").await.is_ok(),
+                "read Pyratite live"
+            );
             mail_domains::reconcile(&state, &TestDns(true))
                 .await
                 .unwrap();
@@ -809,7 +812,7 @@ async fn a_directory_sends_only_through_its_sender_from_its_surge_domain() {
                 .await
                 .unwrap();
         }
-        // A Surge outage does not stop sending: the cached status stands.
+        // A Pyratite outage does not stop sending: the cached status stands.
         for status in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::FORBIDDEN] {
             *reply.write().await = (status, json!({}));
             mail_domains::reconcile(&state, &TestDns(true))
@@ -935,13 +938,13 @@ async fn mx_is_reported_and_dns_failures_keep_the_last_result() {
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and CREATEDB; uses a disposable database"]
-async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
+async fn inbound_routes_by_the_token_receivers_directory_without_pyratite() {
     use crate::schema::{mailboxes, message_mailboxes, messages, raw_inbound_mails};
-    let (state, admin, name, server, _, surge_hits) = scratch().await;
+    let (state, admin, name, server, _, pyratite_hits) = scratch().await;
     let mut conn = state.db.get().await.unwrap();
     // Both directories hold an address on the same domain, so only the
     // receiver's directory can tell them apart. Units are seeded directly, so
-    // nothing below has a reason to reach Surge.
+    // nothing below has a reason to reach Pyratite.
     conn.batch_execute(&format!(
         "INSERT INTO directories (id) VALUES
             ('00000000-0000-0000-0000-000000000002'), ('00000000-0000-0000-0000-000000000003');
@@ -955,7 +958,7 @@ async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
             (1, 'one', '00000000-0000-0000-0000-000000000001', '{}', true),
             (2, 'two', '00000000-0000-0000-0000-000000000002', '{}', true),
             (3, 'off', '00000000-0000-0000-0000-000000000003', '{}', false);
-        -- The Surge status the reconcile job caches: each directory's one
+        -- The Pyratite status the reconcile job caches: each directory's one
         -- verified domain. Routing ignores it beyond liveness.
         UPDATE mail_domains SET directory_id = '00000000-0000-0000-0000-000000000001'
             WHERE name = 'tenant.test';
@@ -967,7 +970,7 @@ async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
     ))
     .await
     .unwrap();
-    let baseline = AtomicUsize::load(&surge_hits, Ordering::SeqCst);
+    let baseline = AtomicUsize::load(&pyratite_hits, Ordering::SeqCst);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!(
@@ -1073,9 +1076,9 @@ async fn inbound_routes_by_the_token_receivers_directory_without_surge() {
     assert_eq!(delivered, [vec![1], vec![2], vec![]]);
 
     assert_eq!(
-        AtomicUsize::load(&surge_hits, Ordering::SeqCst),
+        AtomicUsize::load(&pyratite_hits, Ordering::SeqCst),
         baseline,
-        "the inbound mail path called Surge"
+        "the inbound mail path called Pyratite"
     );
     api.abort();
     drop(conn);

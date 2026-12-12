@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { SurgeError, type FlowResult, type RegistrationInfo, type SurgeClient } from "@panit/surge-client"
+import { PyratiteError, type FlowResult, type RegistrationInfo, type PyratiteClient } from "@pyratite/client"
 import {
   AuthController, AuthRoot, AuthStage, AuthForm, AuthError,
   IdentifierInput, IdentifierDisplay, PasswordInput, TotpInput,
   PassphraseInput, MethodButton, RestartButton, useAuth,
-} from "@panit/surge-auth-react"
+} from "@pyratite/auth-react"
 import { useTranslation } from "react-i18next"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@charlotte-ui/dialog"
 import { Button } from "@charlotte-ui/button"
@@ -15,7 +15,7 @@ const inputClass = "mt-1 mb-4 flex h-10 w-full rounded-md border border-input bg
 const methodClass = "text-sm text-muted-foreground underline underline-offset-4 disabled:opacity-50"
 
 export function SignIn({ client, onAuthenticated, mark, dismissible = false }: {
-  client: SurgeClient
+  client: PyratiteClient
   onAuthenticated: (result: FlowResult) => void
   mark?: ReactNode
   dismissible?: boolean
@@ -66,7 +66,7 @@ function SignInSteps({ onAuthenticated }: { onAuthenticated: (result: FlowResult
   return (
     <div className="space-y-4">
       <AuthError>{(error) => {
-        const code = error instanceof SurgeError ? error.code : "unexpected_response"
+        const code = error instanceof PyratiteError ? error.code : "unexpected_response"
         const errors = t("auth.errors", { returnObjects: true })
         return <p className="text-sm text-destructive">{errors[code as keyof typeof errors] ?? t("auth.errors.unexpected_response")}</p>
       }}</AuthError>

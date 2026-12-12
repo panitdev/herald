@@ -28,13 +28,13 @@ pub enum ReceiverCommand {
 
 #[derive(Debug, Args)]
 pub struct DirectoryArg {
-    /// The Surge directory that owns the receiver.
+    /// The Pyratite directory that owns the receiver.
     pub directory_id: Uuid,
 }
 
 #[derive(Debug, Args)]
 pub struct CreateArgs {
-    /// The Surge directory; its verified domain is read from Surge.
+    /// The Pyratite directory; its verified domain is read from Pyratite.
     pub directory_id: Uuid,
     /// The worker's base URL, where Herald drains staged mail.
     #[arg(long)]

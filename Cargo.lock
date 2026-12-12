@@ -1184,12 +1184,12 @@ dependencies = [
  "hex",
  "hickory-resolver",
  "mailparse",
+ "pyratite",
  "reqwest",
  "secrecy",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "surge",
  "thiserror 1.0.69",
  "tokio",
  "tower-http 0.5.2",
@@ -2150,6 +2150,71 @@ dependencies = [
 ]
 
 [[package]]
+name = "pyratite"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61f35b1cf5087530f97e80f25506219556983a7f552fd7efc9c7d984f65fe714"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "axum-extra",
+ "chrono",
+ "http",
+ "moka",
+ "pyratite-engine",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http 0.6.11",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "pyratite-engine"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ef2d9284f62f4bc0810c6ac937827807f4ecc0f3135b8ea55b4bd41f2a9490f"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-trait",
+ "base62",
+ "chacha20poly1305",
+ "chrono",
+ "deadpool",
+ "diesel",
+ "diesel-async",
+ "diesel_migrations",
+ "futures-util",
+ "hex",
+ "hkdf",
+ "p256",
+ "password-hash",
+ "rand 0.9.4",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+ "tokio",
+ "totp-rs",
+ "tracing",
+ "unicode-normalization",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2758,69 +2823,6 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "surge"
-version = "0.1.0"
-source = "git+https://github.com/panitdev/surge?rev=fb0167d35735990b934b07461da128cd947c732b#fb0167d35735990b934b07461da128cd947c732b"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "axum-extra",
- "chrono",
- "http",
- "moka",
- "reqwest",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "surge-engine",
- "thiserror 2.0.18",
- "time",
- "tokio",
- "tower",
- "tower-http 0.6.11",
- "tracing",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "surge-engine"
-version = "0.1.0"
-source = "git+https://github.com/panitdev/surge?rev=fb0167d35735990b934b07461da128cd947c732b#fb0167d35735990b934b07461da128cd947c732b"
-dependencies = [
- "anyhow",
- "argon2",
- "async-trait",
- "base62",
- "chacha20poly1305",
- "chrono",
- "deadpool",
- "diesel",
- "diesel-async",
- "diesel_migrations",
- "futures-util",
- "hex",
- "hkdf",
- "p256",
- "password-hash",
- "rand 0.9.4",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.18",
- "tokio",
- "totp-rs",
- "tracing",
- "unicode-normalization",
- "url",
- "uuid",
- "zeroize",
-]
 
 [[package]]
 name = "syn"

@@ -10,7 +10,7 @@ use crate::schema::email_senders;
 /// provider credentials that must never reach API clients. Use
 /// `crate::routes::email_senders::EmailSenderResponse` for public output.
 ///
-/// Units are owned by a Surge directory.
+/// Units are owned by a Pyratite directory.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = email_senders)]
@@ -29,7 +29,7 @@ pub struct EmailSenderRecord {
     pub enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-    /// The Surge directory that owns this sender.
+    /// The Pyratite directory that owns this sender.
     pub directory_id: uuid::Uuid,
 }
 

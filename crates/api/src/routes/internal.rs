@@ -1,6 +1,6 @@
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{header, HeaderMap, StatusCode},
 };
 use bytes::Bytes;
 
@@ -19,7 +19,7 @@ pub const ENVELOPE_TO_HEADER: &str = "X-Herald-Envelope-To";
 /// The bearer token identifies *which* receiver is delivering. The resolved
 /// receiver is recorded on the raw mail row, and its directory bounds delivery:
 /// recipients are matched only against addresses held in that directory. The
-/// mail path never looks up a domain or calls Surge.
+/// mail path never looks up a domain or calls Pyratite.
 ///
 /// The worker reports the SMTP envelope recipient in `X-Herald-Envelope-To`
 /// (one address per header line; the header may repeat). When present it, not

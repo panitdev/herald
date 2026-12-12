@@ -8,7 +8,7 @@ name = "herald-api"
 path = "src/main.rs"
 
 [features]
-test-provider = ["surge/test-provider"]
+test-provider = ["pyratite/test-provider"]
 
 [dependencies]
 axum = { version = "0.8", features = ["macros", "ws"] }
@@ -41,7 +41,7 @@ sha2 = "0.10"
 base64 = "0.22"
 secrecy = "0.10"
 url = "2"
-surge = { git = "https://github.com/panitdev/surge", rev = "fb0167d35735990b934b07461da128cd947c732b", features = ["embedded", "router"] }
+pyratite = { version = "0.1.0", features = ["embedded", "router"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 getrandom = "0.3"

@@ -273,7 +273,7 @@
   },
   "auth": {
     "signIn": "Sign in",
-    "description": "Use your Surge account to open Herald.",
+    "description": "Use your Pyratite account to open Herald.",
     "identifier": "Username or email",
     "password": "Password",
     "newPassword": "New password",

@@ -10,7 +10,7 @@ pub enum MailCommand {
     /// The expected DNS records of the directory's domain.
     #[command(subcommand)]
     Records(RecordsCommand),
-    /// Read the directory's domain from Surge, check its mail DNS now, and
+    /// Read the directory's domain from Pyratite, check its mail DNS now, and
     /// report what decides whether its receiver and sender are live.
     Check(DirectoryArg),
 }
@@ -26,7 +26,7 @@ pub enum RecordsCommand {
 
 #[derive(Debug, Args)]
 pub struct DirectoryArg {
-    /// The Surge directory; its verified domain is read from Surge.
+    /// The Pyratite directory; its verified domain is read from Pyratite.
     pub directory_id: uuid::Uuid,
 }
 

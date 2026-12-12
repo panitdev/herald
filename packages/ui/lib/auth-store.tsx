@@ -15,14 +15,14 @@ import {
   setUnauthorizedHandler,
   updateMe,
 } from "@/lib/api"
-import type { Session } from "@panit/surge-client"
+import type { Session } from "@pyratite/client"
 import { API_URL } from "@/lib/env"
 import {
   clearOfflineSession,
   loadPersistedAuthUser,
   persistAuthUser,
 } from "@/lib/offline-cache"
-import { useOptionalSurgeAuth } from "@/components/ui/surge-auth"
+import { useOptionalPyratiteAuth } from "@/components/ui/pyratite-auth"
 
 import { cachedUserMatchesSession, profileUser, type AuthUser } from "@/lib/auth-user"
 export type { AuthUser } from "@/lib/auth-user"
@@ -64,7 +64,7 @@ async function fetchMe(session: Session | null): Promise<{ user: AuthUser | null
       offline: false,
     }
   } catch {
-    // A 401 here means the profile route rejected a session Surge just
+    // A 401 here means the profile route rejected a session Pyratite just
     // vouched for — a Herald-side fault, same as a 404 or a 503, and equally
     // not grounds for wiping the offline mail cache.
     return { user: null, offline: true }
@@ -82,9 +82,9 @@ export function AuthProvider({
   initialUser = null,
   autoRefresh = true,
 }: AuthProviderProps) {
-  const surge = useOptionalSurgeAuth()
-  const surgeStatus = surge?.status ?? null
-  const session = surge?.session ?? null
+  const pyratite = useOptionalPyratiteAuth()
+  const pyratiteStatus = pyratite?.status ?? null
+  const session = pyratite?.session ?? null
   const [state, setState] = useState<AuthState>({
     user: initialUser,
     initialized: !autoRefresh,
@@ -131,7 +131,7 @@ export function AuthProvider({
       await restoreOfflineData(persisted.user)
     }
 
-    // Profile only — `SurgeAuthProvider` has already settled whether there is
+    // Profile only — `PyratiteAuthProvider` has already settled whether there is
     // a session. A failure here leaves the app on cached mail rather than
     // pretending the user is signed out.
     const me = await mePromise
@@ -163,7 +163,7 @@ export function AuthProvider({
     return () => setUnauthorizedHandler(null)
   }, [signOutLocally])
 
-  // The Surge session drives everything: the profile fetch only runs once
+  // The Pyratite session drives everything: the profile fetch only runs once
   // `/v1/whoami` says there is one, and a `unauthed` answer is the single
   // signal that clears local state. `offline` keeps whatever was cached.
   useEffect(() => {
@@ -171,19 +171,19 @@ export function AuthProvider({
 
     // No session layer above us (stories, isolated tests): fall back to
     // fetching the profile directly.
-    if (!surgeStatus) {
+    if (!pyratiteStatus) {
       void refresh()
       return
     }
 
-    if (surgeStatus === "loading") return
-    if (surgeStatus === "unauthed") {
+    if (pyratiteStatus === "loading") return
+    if (pyratiteStatus === "unauthed") {
       void signOutLocally()
       return
     }
 
     void refresh()
-  }, [autoRefresh, surgeStatus, refresh, signOutLocally])
+  }, [autoRefresh, pyratiteStatus, refresh, signOutLocally])
 
   const updateProfile = useCallback(
     async (patch: { displayName?: string; avatarUrl?: string | null }) => {

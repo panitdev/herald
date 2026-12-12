@@ -1,7 +1,7 @@
 //! Setup shared by the subcommands. A command builds only what it uses and
 //! never the server's `AppState`: the database from `database_url` (plus
-//! `db::init_pool` for queries), and Surge reads from `SurgeAccess::connect`
-//! with `SurgeMode::from_env`, which reads only the Surge variables.
+//! `db::init_pool` for queries), and Pyratite reads from `PyratiteAccess::connect`
+//! with `PyratiteMode::from_env`, which reads only the Pyratite variables.
 use anyhow::Context;
 use diesel::Connection;
 use diesel_migrations::MigrationHarness;
@@ -26,26 +26,26 @@ pub async fn run_migrations(database_url: &str) -> anyhow::Result<Vec<String>> {
 }
 
 /// Unit administration for the `receiver`, `sender` and `mail` commands: the
-/// database, Snowflake IDs, Surge access in the configured mode, and worker
-/// clients. Reads `DATABASE_URL`, the Surge variables and `SNOWFLAKE_*` only.
+/// database, Snowflake IDs, Pyratite access in the configured mode, and worker
+/// clients. Reads `DATABASE_URL`, the Pyratite variables and `SNOWFLAKE_*` only.
 pub async fn units() -> anyhow::Result<crate::units::Units> {
     let database_url = database_url()?;
-    let mode = crate::config::SurgeMode::try_from_env().map_err(anyhow::Error::msg)?;
+    let mode = crate::config::PyratiteMode::try_from_env().map_err(anyhow::Error::msg)?;
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .context("failed to build HTTP client")?;
     let session_ttl =
-        std::time::Duration::from_secs(crate::config::surge_session_ttl_hours() * 3600);
-    let surge =
-        crate::domains::SurgeAccess::connect(&mode, &database_url, session_ttl, http.clone())
+        std::time::Duration::from_secs(crate::config::pyratite_session_ttl_hours() * 3600);
+    let pyratite =
+        crate::domains::PyratiteAccess::connect(&mode, &database_url, session_ttl, http.clone())
             .await
-            .context("failed to build Surge access")?;
+            .context("failed to build Pyratite access")?;
     let (machine_id, node_id) = crate::config::snowflake_ids();
     Ok(crate::units::Units {
         db: crate::db::init_pool(&database_url).await,
         ids: crate::ids::IdGen::new(machine_id, node_id),
-        surge,
+        pyratite,
         workers: std::sync::Arc::new(crate::worker_client::HttpWorkerFactory::new(http)),
     })
 }
