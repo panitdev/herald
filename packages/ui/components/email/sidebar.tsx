@@ -22,7 +22,7 @@ import type { Folder } from "@/lib/types"
 import { Button } from "@charlotte-ui/button"
 import { Sidebar as SidebarNav } from "@charlotte-ui/labs/sidebar"
 import { ProfileMenu } from "./profile-menu"
-import { HeraldLogo } from "@/components/ui/logos"
+import { HeraldLockup } from "@/components/ui/logos"
 import { ButtonGroup } from "../ui/button-group"
 
 /** The workspace administration pages, each its own sidebar sub-entry. */
@@ -88,8 +88,7 @@ export function EmailSidebar({
     <aside className="flex h-full w-full flex-col bg-sidebar/60 text-sidebar-foreground">
       <div className="px-2 pt-3 pb-1">
         <div className="flex items-center gap-2 px-3 py-2">
-          <HeraldLogo size={32} aria-hidden />
-          <span className="text-[15px] font-semibold tracking-tight">Herald</span>
+          <HeraldLockup height={28} />
         </div>
       </div>
 
